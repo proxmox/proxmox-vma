@@ -24,7 +24,6 @@ struct VmaDeviceInfo {
 
 pub struct VmaReader {
     fh: File,
-    blobs: HashMap<u32, Vec<u8>>,
     devinfo: Vec<Option<VmaDeviceInfo>>,
     vmstate_stream: usize,
     config_data: HashMap<String, Vec<u8>>,
@@ -73,7 +72,6 @@ impl VmaReader {
 
         let res = VmaReader {
             fh,
-            blobs: HashMap::new(),
             devinfo: devinfo,
             vmstate_stream: 0,
             config_data: HashMap::new(),
@@ -153,6 +151,8 @@ impl VmaReader {
 
 
         eprintln!("BSTART {} BEND {}", bstart, bend);
+        
+        let mut blobs: HashMap<u32, Vec<u8>> = HashMap::new();
 
         while (bstart + 2) <= bend {
             let size = (header_data[bstart] as usize) + (header_data[bstart+1] as usize)*256;
@@ -165,7 +165,7 @@ impl VmaReader {
 
             let data = &header_data[start..start+size];
 
-            self.blobs.insert(bstart as u32, data.to_vec()); // copy blobs
+            blobs.insert(bstart as u32, data.to_vec()); // copy blobs
             bstart += size + 2;
         }
 
@@ -176,7 +176,7 @@ impl VmaReader {
             if i == 0 { continue; } // Note: dev_info[0] is never used
             if dih.size == 0 || dih.devname_ptr == 0 { continue }
 
-            let data = self.blobs.get(&dih.devname_ptr).
+            let data = blobs.get(&dih.devname_ptr).
                 ok_or(format!("unable to lookup name for device {} at pos {}", i, dih.devname_ptr))?;
 
             let devname = String::from_utf8(data.to_vec()).
@@ -195,7 +195,7 @@ impl VmaReader {
 
             if name_idx == 0 || data_idx == 0 { continue; }
             
-            let name_blob = self.blobs.get(&name_idx).
+            let name_blob = blobs.get(&name_idx).
                 ok_or(format!("unable to lookup config name at pos {}", name_idx))?;
 
             let config_name = String::from_utf8(name_blob.to_vec()).
@@ -203,7 +203,7 @@ impl VmaReader {
 
             eprintln!("CONFIG {}", config_name);
 
-            let data_blob = self.blobs.get(&data_idx).
+            let data_blob = blobs.get(&data_idx).
                 ok_or(format!("unable to lookup config data at pos {}", data_idx))?;
             
             self.config_data.insert(config_name, data_blob.to_vec());
