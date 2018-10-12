@@ -152,7 +152,7 @@ impl VmaReader {
 
         eprintln!("BSTART {} BEND {}", bstart, bend);
         
-        let mut blobs: HashMap<u32, Vec<u8>> = HashMap::new();
+        let mut blobs: HashMap<u32, &[u8]> = HashMap::new();
 
         while (bstart + 2) <= bend {
             let size = (header_data[bstart] as usize) + (header_data[bstart+1] as usize)*256;
@@ -165,7 +165,7 @@ impl VmaReader {
 
             let data = &header_data[start..start+size];
 
-            blobs.insert(bstart as u32, data.to_vec()); // copy blobs
+            blobs.insert(bstart as u32, data);
             bstart += size + 2;
         }
 
@@ -200,8 +200,6 @@ impl VmaReader {
 
             let config_name = String::from_utf8(name_blob.to_vec()).
                 or_else(|err| Err(format!("Cant decode config name - {}", err)))?;
-
-            eprintln!("CONFIG {}", config_name);
 
             let data_blob = blobs.get(&data_idx).
                 ok_or(format!("unable to lookup config data at pos {}", data_idx))?;
