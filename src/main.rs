@@ -24,7 +24,7 @@ struct VmaDeviceInfo {
 
 pub struct VmaReader {
     fh: File,
-    devinfo: Vec<Option<VmaDeviceInfo>>,
+    device_info: Vec<Option<VmaDeviceInfo>>,
     vmstate_stream: usize,
     config_data: HashMap<String, Vec<u8>>,
 }
@@ -67,12 +67,12 @@ impl VmaReader {
 
         let fh = File::open(path).or_else(|err| Err(err.to_string()) )?;
 
-        let mut devinfo = Vec::new();
-        for _ in 0..256 { devinfo.push(None) }
+        let mut device_info = Vec::new();
+        for _ in 0..256 { device_info.push(None) }
 
         let res = VmaReader {
             fh,
-            devinfo: devinfo,
+            device_info: device_info,
             vmstate_stream: 0,
             config_data: HashMap::new(),
         };
@@ -120,7 +120,9 @@ impl VmaReader {
         head.blob_buffer_size = u32::from_be(head.blob_buffer_size);
         head.header_size = u32::from_be(head.header_size);
 
-        if (head.header_size as usize) > VMA_HEADER_MAX_SIZE || (head.header_size as usize) < VMA_HEADER_MIN_SIZE {
+        if (head.header_size as usize) > VMA_HEADER_MAX_SIZE ||
+            (head.header_size as usize) < VMA_HEADER_MIN_SIZE
+        {
             return Err(format!("Wrong vma header size {}", head.header_size));
         }
 
@@ -151,7 +153,7 @@ impl VmaReader {
 
 
         eprintln!("BSTART {} BEND {}", bstart, bend);
-        
+
         let mut blobs: HashMap<u32, &[u8]> = HashMap::new();
 
         while (bstart + 2) <= bend {
@@ -186,7 +188,7 @@ impl VmaReader {
                 self.vmstate_stream = i;
             }
 
-            self.devinfo[i] = Some(VmaDeviceInfo { devname, size: dih.size }); 
+            self.device_info[i] = Some(VmaDeviceInfo { devname, size: dih.size });
         }
 
         for i in 0..VMA_MAX_CONFIGS {
@@ -194,7 +196,7 @@ impl VmaReader {
             let data_idx = u32::from_be(head.config_data[i]);
 
             if name_idx == 0 || data_idx == 0 { continue; }
-            
+
             let name_blob = blobs.get(&name_idx).
                 ok_or(format!("unable to lookup config name at pos {}", name_idx))?;
 
@@ -203,7 +205,7 @@ impl VmaReader {
 
             let data_blob = blobs.get(&data_idx).
                 ok_or(format!("unable to lookup config data at pos {}", data_idx))?;
-            
+
             self.config_data.insert(config_name, data_blob.to_vec());
         }
 
