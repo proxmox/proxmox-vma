@@ -1,5 +1,10 @@
 extern crate md5;
 
+#[macro_use] extern crate simple_error;
+
+
+use simple_error::{SimpleError, SimpleResult};
+
 use std::io;
 use std::io::prelude::*;
 use std::process;
@@ -14,6 +19,17 @@ const VMA_HEADER_MIN_SIZE: usize = 4096*3; // sizeof(VmaHeader)
 const VMA_HEADER_MAX_SIZE: usize = 4096*1024; // fixme:??
 
 const VMA_MAGIC: [u8; 4] = [b'V', b'M', b'A', 0x00 ];
+const VMA_EXTENT_MAGIC: [u8; 4] = [b'V', b'M', b'A', b'E'];
+
+const VMA_BLOCK_BITS: usize = 12;
+const VMA_BLOCK_SIZE: usize = (1<<VMA_BLOCK_BITS);
+const VMA_CLUSTER_BITS: usize = (VMA_BLOCK_BITS+4);
+const VMA_CLUSTER_SIZE: usize = (1<<VMA_CLUSTER_BITS);
+
+const VMA_EXTENT_HEADER_SIZE: usize = 512;
+const VMA_BLOCKS_PER_EXTENT: usize = 59;
+const VMA_MAX_EXTENT_SIZE: usize = (VMA_EXTENT_HEADER_SIZE+VMA_CLUSTER_SIZE*VMA_BLOCKS_PER_EXTENT);
+
 const VMA_MAX_CONFIGS: usize = 256;
 
 #[derive(Debug)]
@@ -27,6 +43,7 @@ pub struct VmaReader {
     device_info: Vec<Option<VmaDeviceInfo>>,
     vmstate_stream: usize,
     config_data: HashMap<String, Vec<u8>>,
+    uuid: [u8; 16],
 }
 
 #[derive(Debug)]
@@ -61,11 +78,22 @@ struct VmaHeader {
     dev_info: [VmaDeviceInfoHeader; 256],
 }
 
+#[repr(C)]
+struct VmaExtentHeader {
+    magic: [u8; 4],
+    reserved1: u16,
+    block_count: u16,
+    uuid: [u8; 16],
+    md5sum: [u8;16],
+    blockinfo: [u64; VMA_BLOCKS_PER_EXTENT],
+}
+
+
 impl VmaReader {
-    fn new(path: &Path) -> Result<VmaReader, String> {
+    fn new(path: &Path) -> SimpleResult<VmaReader> {
         eprintln!("read_vma from {:?}", path);
 
-        let fh = File::open(path).or_else(|err| Err(err.to_string()) )?;
+        let fh = try_with!(File::open(path), "Open vma file failed");
 
         let mut device_info = Vec::new();
         for _ in 0..256 { device_info.push(None) }
@@ -75,19 +103,20 @@ impl VmaReader {
             device_info: device_info,
             vmstate_stream: 0,
             config_data: HashMap::new(),
+            uuid: Default::default(),
         };
 
         return Ok(res);
     }
 
-    fn get_header(&mut self) -> Result<VmaHeader, String> {
+    fn get_header(&mut self) -> SimpleResult<VmaHeader> {
         eprintln!("enter get_header");
 
-        self.fh.seek(io::SeekFrom::Start(0)).or_else(|err| Err(err.to_string()) )?;
+        self.fh.seek(io::SeekFrom::Start(0)).or_else(|err| Err(SimpleError::from(err)))?;
 
         let header_size = ::std::mem::size_of::<VmaHeader>();
         if header_size != VMA_HEADER_MIN_SIZE {
-            return Err(format!("Detected unexpected header size {} - internal error", header_size));
+            bail!("Detected unexpected header size {} - internal error", header_size);
         }
 
         let mut head : VmaHeader;
@@ -99,9 +128,8 @@ impl VmaReader {
         unsafe {
             head = ::std::mem::uninitialized();
             let mut buffer = slice::from_raw_parts_mut(&mut head as *mut VmaHeader as *mut u8, header_size);
-            self.fh.read_exact(&mut buffer).or_else(|err| {
-                Err(format!("Can't read vma header - {}", err))
-            })?;
+            self.fh.read_exact(&mut buffer).
+                or_else(|err| Err(SimpleError::with("Can't read vma header - {}", err)))?;
 
             stored_md5sum = head.md5sum;
             head.md5sum = [0u8; 16];
@@ -110,8 +138,10 @@ impl VmaReader {
         }
 
         if head.magic != VMA_MAGIC {
-            return Err(String::from("Not a vma file - wrong magic number."));
+            bail!("Not a vma file - wrong magic number.");
         }
+
+        self.uuid = head.uuid;
 
         head.version = u32::from_be(head.version);
         head.ctime = u64::from_be(head.ctime);
@@ -123,15 +153,15 @@ impl VmaReader {
         if (head.header_size as usize) > VMA_HEADER_MAX_SIZE ||
             (head.header_size as usize) < VMA_HEADER_MIN_SIZE
         {
-            return Err(format!("Wrong vma header size {}", head.header_size));
+            bail!("Wrong vma header size {}", head.header_size);
         }
 
         if (head.blob_buffer_offset as usize) < VMA_HEADER_MIN_SIZE {
-            return Err(format!("Wrong vma blob buffer offset {}", head.blob_buffer_offset));
+            bail!("Wrong vma blob buffer offset {}", head.blob_buffer_offset);
         }
 
         if (head.blob_buffer_offset + head.blob_buffer_size) > head.header_size {
-            return Err(format!("Wrong vma blob buffer size {}", head.blob_buffer_size));
+            bail!("Wrong vma blob buffer size {}", head.blob_buffer_size);
         }
 
         let need = (head.header_size as usize) - VMA_HEADER_MIN_SIZE;
@@ -139,13 +169,13 @@ impl VmaReader {
         header_data.resize(need, 0u8);
 
         self.fh.read_exact(&mut header_data).or_else(|err| {
-            return Err(format!("Can't read vma header data - {}", err))
+            bail!("Can't read vma header data - {}", err);
         })?;
 
         md5ctx.consume(&header_data);
 
         if stored_md5sum != md5ctx.compute().0 {
-            return Err(String::from("Wrong vma header chechsum"));
+            bail!("Wrong vma header checksum");
         }
 
         let mut bstart = (head.blob_buffer_offset as usize) + 1 - VMA_HEADER_MIN_SIZE;
@@ -162,7 +192,7 @@ impl VmaReader {
             let start = bstart + 2;
 
             if start+size > bend {
-                return Err(String::from("Malformed blob store - blob size to large"));
+                bail!("Malformed blob store - blob size to large");
             }
 
             let data = &header_data[start..start+size];
@@ -178,11 +208,11 @@ impl VmaReader {
             if i == 0 { continue; } // Note: dev_info[0] is never used
             if dih.size == 0 || dih.devname_ptr == 0 { continue }
 
-            let data = blobs.get(&dih.devname_ptr).
-                ok_or(format!("unable to lookup name for device {} at pos {}", i, dih.devname_ptr))?;
+            let data = require_with!(
+                blobs.get(&dih.devname_ptr),
+                "unable to lookup name for device {} at pos {}", i, dih.devname_ptr);
 
-            let devname = String::from_utf8(data.to_vec()).
-                or_else(|err| Err(format!("Cant decode device name - {}", err)))?;
+            let devname = try_with!(String::from_utf8(data.to_vec()), "Cant decode device name");
 
             if devname == "vmstate" {
                 self.vmstate_stream = i;
@@ -197,20 +227,97 @@ impl VmaReader {
 
             if name_idx == 0 || data_idx == 0 { continue; }
 
-            let name_blob = blobs.get(&name_idx).
-                ok_or(format!("unable to lookup config name at pos {}", name_idx))?;
+            let name_blob = require_with!(
+                blobs.get(&name_idx),
+                "unable to lookup config name at pos {}", name_idx);
 
-            let config_name = String::from_utf8(name_blob.to_vec()).
-                or_else(|err| Err(format!("Cant decode config name - {}", err)))?;
+            let config_name = try_with!(String::from_utf8(name_blob.to_vec()), "Cant decode config name");
 
-            let data_blob = blobs.get(&data_idx).
-                ok_or(format!("unable to lookup config data at pos {}", data_idx))?;
+            let data_blob = require_with!(
+                blobs.get(&data_idx),
+                "unable to lookup config data at pos {}", data_idx);
 
             self.config_data.insert(config_name, data_blob.to_vec());
         }
 
         return Ok(head);
     }
+
+    fn restore(&mut self) -> SimpleResult<()> {
+        eprintln!("Starting restore");
+
+        let mut buffer = [0u8; VMA_MAX_EXTENT_SIZE];
+
+        let mut buffer_pos = 0;
+
+        loop {
+
+            let bytes = match self.fh.read(&mut buffer[buffer_pos..]) {
+                Err(err) => {
+                    if err.kind() == io::ErrorKind::Interrupted { continue; };
+                    bail!("vma read error: {}", err);
+                },
+
+                Ok(bytes) => bytes,
+            };
+
+            if bytes == 0 { break; }
+
+            buffer_pos += bytes;
+
+            if buffer_pos < VMA_EXTENT_HEADER_SIZE { continue; } // read more bytes
+
+            eprintln!("Buffer Length: {}", buffer_pos);
+
+            // fixme: is this correct?? no copy?
+            let head = unsafe { &mut * (buffer.as_ptr() as *mut VmaExtentHeader) };
+
+            if head.magic != VMA_EXTENT_MAGIC {
+                bail!("Wrong vma extent header magic.");
+            }
+
+            let stored_md5sum = head.md5sum;
+            head.md5sum = [0u8; 16];
+
+            let md5sum = md5::compute(&buffer[0..VMA_EXTENT_HEADER_SIZE]).0;
+
+            if stored_md5sum != md5sum {
+                bail!("Wrong vma extent header checksum.");
+            }
+
+            if head.uuid != self.uuid {
+                bail!("Wrong vma extent header uuid.");
+            }
+
+            let block_count = head.block_count as usize;
+            let extent_size = VMA_EXTENT_HEADER_SIZE + block_count*VMA_BLOCK_SIZE;
+
+            eprintln!("EXT: BLOCK {} COUNT {} SIZE {}", buffer_pos, block_count , extent_size );
+
+            buffer_pos = 0; continue;
+
+            // FIXTHIS
+
+            if buffer_pos < extent_size { eprintln!("EXT:"); continue; } // read more bytes - FIXME!!!!
+
+            eprintln!("EXT: BLOCK COUNT {} SIZE {}", block_count , extent_size );
+
+            if buffer_pos > extent_size {
+                for i in 0..buffer_pos-extent_size {
+                    buffer[i] = buffer[i+extent_size];
+
+                }
+                //memmove(buf, buf + extent_size, buf_pos - extent_size);
+                buffer_pos = buffer_pos - extent_size;
+            } else {
+                buffer_pos = 0;
+            }
+        }
+
+
+        Ok(())
+    }
+
 }
 
 fn main() {
@@ -229,5 +336,7 @@ fn main() {
     println!("Version {}", head.version);
     println!("UUID {:?}", head.uuid);
     println!("MD5sum {:?}", head.md5sum);
-   // println!("HEAD {:?}", head);
+
+    vma.restore().unwrap();
+
 }
