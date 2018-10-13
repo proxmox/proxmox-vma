@@ -1,9 +1,8 @@
 extern crate md5;
 
-#[macro_use] extern crate simple_error;
-
-
-use simple_error::{SimpleError, SimpleResult};
+// see: https://boats.gitlab.io/failure/
+#[macro_use] extern crate failure;
+use failure::Error;
 
 use std::io;
 use std::io::prelude::*;
@@ -90,10 +89,10 @@ struct VmaExtentHeader {
 
 
 impl VmaReader {
-    fn new(path: &Path) -> SimpleResult<VmaReader> {
+    fn new(path: &Path) -> Result<VmaReader, Error> {
         eprintln!("read_vma from {:?}", path);
 
-        let fh = try_with!(File::open(path), "Open vma file failed");
+        let fh = File::open(path)?;
 
         let mut device_info = Vec::new();
         for _ in 0..256 { device_info.push(None) }
@@ -109,10 +108,10 @@ impl VmaReader {
         return Ok(res);
     }
 
-    fn get_header(&mut self) -> SimpleResult<VmaHeader> {
+    fn get_header(&mut self) -> Result<VmaHeader, Error> {
         eprintln!("enter get_header");
 
-        self.fh.seek(io::SeekFrom::Start(0)).or_else(|err| Err(SimpleError::from(err)))?;
+        self.fh.seek(io::SeekFrom::Start(0))?;
 
         let header_size = ::std::mem::size_of::<VmaHeader>();
         if header_size != VMA_HEADER_MIN_SIZE {
@@ -129,7 +128,7 @@ impl VmaReader {
             head = ::std::mem::uninitialized();
             let mut buffer = slice::from_raw_parts_mut(&mut head as *mut VmaHeader as *mut u8, header_size);
             self.fh.read_exact(&mut buffer).
-                or_else(|err| Err(SimpleError::with("Can't read vma header - {}", err)))?;
+                or_else(|err| Err(format_err!("Can't read vma header - {}", err)))?;
 
             stored_md5sum = head.md5sum;
             head.md5sum = [0u8; 16];
@@ -168,9 +167,8 @@ impl VmaReader {
         let mut header_data = Vec::new();
         header_data.resize(need, 0u8);
 
-        self.fh.read_exact(&mut header_data).or_else(|err| {
-            bail!("Can't read vma header data - {}", err);
-        })?;
+        self.fh.read_exact(&mut header_data).
+            or_else(|err| Err(format_err!("Can't read vma header data - {}", err)))?;
 
         md5ctx.consume(&header_data);
 
@@ -208,11 +206,11 @@ impl VmaReader {
             if i == 0 { continue; } // Note: dev_info[0] is never used
             if dih.size == 0 || dih.devname_ptr == 0 { continue }
 
-            let data = require_with!(
-                blobs.get(&dih.devname_ptr),
-                "unable to lookup name for device {} at pos {}", i, dih.devname_ptr);
+            let data = blobs.get(&dih.devname_ptr).
+                ok_or(format_err!("unable to lookup name for device {} at pos {}", i, dih.devname_ptr))?;
 
-            let devname = try_with!(String::from_utf8(data.to_vec()), "Cant decode device name");
+            let devname = String::from_utf8(data.to_vec()).
+                or_else(|err| Err(format_err!("Cant decode device name, {}", err)))?;
 
             if devname == "vmstate" {
                 self.vmstate_stream = i;
@@ -227,15 +225,14 @@ impl VmaReader {
 
             if name_idx == 0 || data_idx == 0 { continue; }
 
-            let name_blob = require_with!(
-                blobs.get(&name_idx),
-                "unable to lookup config name at pos {}", name_idx);
+            let name_blob = blobs.get(&name_idx).
+                ok_or(format_err!("unable to lookup config name at pos {}", name_idx))?;
 
-            let config_name = try_with!(String::from_utf8(name_blob.to_vec()), "Cant decode config name");
+            let config_name = String::from_utf8(name_blob.to_vec()).
+                or_else(|err| Err(format_err!("Cant decode config name, {}", err)))?;
 
-            let data_blob = require_with!(
-                blobs.get(&data_idx),
-                "unable to lookup config data at pos {}", data_idx);
+            let data_blob = blobs.get(&data_idx).
+                ok_or(format_err!("unable to lookup config data at pos {}", data_idx))?;
 
             self.config_data.insert(config_name, data_blob.to_vec());
         }
@@ -243,7 +240,7 @@ impl VmaReader {
         return Ok(head);
     }
 
-    fn restore(&mut self) -> SimpleResult<()> {
+    fn restore(&mut self) -> Result<(), Error> {
         eprintln!("Starting restore");
 
         let mut buffer = [0u8; VMA_MAX_EXTENT_SIZE];
