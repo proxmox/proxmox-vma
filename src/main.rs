@@ -240,6 +240,73 @@ impl VmaReader {
         return Ok(head);
     }
 
+    fn next_extent_size(buffer: &[u8], offset: usize) -> Result<usize, Error> {
+
+        if buffer.len() < (offset + ::std::mem::size_of::<VmaExtentHeader>()) {
+            bail!("Unable to read vma extent header - buffer too small (internal error).");
+        }
+
+        // fixme: is this correct?? no copy?
+        let head = unsafe { &mut * (buffer.as_ptr().add(offset) as *mut VmaExtentHeader) };
+
+        if head.magic != VMA_EXTENT_MAGIC {
+            bail!("Wrong vma extent header magic.");
+        }
+
+        let block_count = u16::from_be(head.block_count) as usize;
+        let extent_size = VMA_EXTENT_HEADER_SIZE + block_count*VMA_BLOCK_SIZE;
+
+        if extent_size > VMA_MAX_EXTENT_SIZE {
+            bail!("Wrong vma extent size {} ({} blocks)", extent_size, block_count);
+        }
+
+        Ok(extent_size)
+    }
+
+    fn decode_extent_head(&self, buffer: &mut [u8], offset: usize) -> Result<&VmaExtentHeader, Error> {
+
+        if buffer.len() < (offset + ::std::mem::size_of::<VmaExtentHeader>()) {
+            bail!("Unable to read vma extent header - buffer too small (internal error).");
+        }
+
+        // fixme: is this correct?? no copy?
+        let head = unsafe { &mut * (buffer.as_ptr().add(offset) as *mut VmaExtentHeader) };
+
+        if head.magic != VMA_EXTENT_MAGIC {
+            bail!("Wrong vma extent header magic.");
+        }
+
+        let stored_md5sum = head.md5sum;
+        head.md5sum = [0u8; 16]; // fixme: this modifies the buffer!!
+
+        let md5sum = md5::compute(&buffer[offset..offset+VMA_EXTENT_HEADER_SIZE]).0;
+
+        if stored_md5sum != md5sum {
+            bail!("Wrong vma extent header checksum.");
+        }
+
+        if head.uuid != self.uuid {
+            bail!("Wrong vma extent header uuid.");
+        }
+
+        head.block_count = u16::from_be(head.block_count);
+
+        for i in 0..head.blockinfo.len() {
+            head.blockinfo[i] = u64::from_be(head.blockinfo[i]);
+        }
+        let extent_size = VMA_EXTENT_HEADER_SIZE + (head.block_count as usize)*VMA_BLOCK_SIZE;
+
+        if extent_size > VMA_MAX_EXTENT_SIZE {
+            bail!("Wrong vma extent size {} ({} blocks)", extent_size, head.block_count);
+        }
+
+        if buffer.len() < (offset + extent_size) {
+            bail!("Unable to read vma extent - buffer too small (internal error).");
+        }
+
+        Ok(head)
+    }
+
     fn restore(&mut self) -> Result<(), Error> {
         eprintln!("Starting restore");
 
@@ -247,7 +314,11 @@ impl VmaReader {
 
         let mut buffer_pos = 0;
 
+        let mut read_count = 0;
+
         loop {
+
+            read_count += 1;
 
             let bytes = match self.fh.read(&mut buffer[buffer_pos..]) {
                 Err(err) => {
@@ -268,46 +339,55 @@ impl VmaReader {
 
             eprintln!("Buffer Length: {}", buffer_pos);
 
-            // fixme: is this correct?? no copy?
-            let head = unsafe { &mut * (buffer.as_ptr() as *mut VmaExtentHeader) };
+            // make sure we have at least the first extent
+            let extent_size = VmaReader::next_extent_size(&buffer, 0)?;
 
-            if head.magic != VMA_EXTENT_MAGIC {
-                bail!("Wrong vma extent header magic.");
+            if buffer_pos < extent_size {  // read more bytes - FIXME - is this correct?
+                let require = &mut buffer[buffer_pos..extent_size];
+                self.fh.read_exact(require).
+                    or_else(|err| Err(format_err!("vma read error: {}", err)))?;
+                buffer_pos += require.len();
+                bail!("TEST THIS FIRST");
             }
 
-            let stored_md5sum = head.md5sum;
-            head.md5sum = [0u8; 16];
+            let mut cursor = 0;
 
-            let md5sum = md5::compute(&buffer[0..VMA_EXTENT_HEADER_SIZE]).0;
+            loop {
 
-            if stored_md5sum != md5sum {
-                bail!("Wrong vma extent header checksum.");
+                let head = self.decode_extent_head(&mut buffer, cursor)?;
+
+                let extent_size = VMA_EXTENT_HEADER_SIZE + (head.block_count as usize)*VMA_BLOCK_SIZE;
+
+                eprintln!("EXTENT: CURSOR {} SIZE {} BUFFER {}", cursor, extent_size, buffer_pos);
+
+                // extract extent here
+
+                cursor += extent_size;
+
+                if buffer_pos > (cursor + VMA_EXTENT_HEADER_SIZE) {
+                    let extent_size = VmaReader::next_extent_size(&buffer, cursor)?;
+                    if cursor + extent_size < buffer_pos {
+                        // current buffer contain at least another extent - continue
+                        eprintln!("TEST EXTENT: BLOCK {} SIZE {}", buffer_pos, extent_size );
+                    } else {
+                        break;
+                    }
+                } else {
+                    break;
+                }
             }
 
-            if head.uuid != self.uuid {
-                bail!("Wrong vma extent header uuid.");
-            }
-
-            let block_count = u16::from_be(head.block_count) as usize;
-            let extent_size = VMA_EXTENT_HEADER_SIZE + block_count*VMA_BLOCK_SIZE;
-
-            eprintln!("EXT: BLOCK {} COUNT {} SIZE {}", buffer_pos, block_count , extent_size );
-
-            if buffer_pos < extent_size { eprintln!("Need more bytes"); continue; } // read more bytes - FIXME!!!!
-
-            eprintln!("EXT: BLOCK {} COUNT {} SIZE {}", buffer_pos, block_count , extent_size );
-
-            if buffer_pos > extent_size {
-                eprintln!("COPY {} bytes", buffer_pos - extent_size);
+            if buffer_pos > cursor {
+                eprintln!("COPY {} bytes", buffer_pos - cursor);
                 let ptr = buffer.as_mut_ptr();
-                unsafe { std::ptr::copy(ptr.add(extent_size), ptr, buffer_pos - extent_size); }
-                buffer_pos = buffer_pos - extent_size;
+                unsafe { std::ptr::copy(ptr.add(cursor), ptr, buffer_pos - cursor); }
+                buffer_pos = buffer_pos - cursor;
             } else {
                 buffer_pos = 0;
             }
         }
 
-
+        eprintln!("READ COUNT {}", read_count);
         Ok(())
     }
 
