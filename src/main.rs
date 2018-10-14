@@ -258,7 +258,9 @@ impl VmaReader {
                 Ok(bytes) => bytes,
             };
 
-            if bytes == 0 { break; }
+            eprintln!("READ {} bytes", bytes);
+
+            if bytes == 0 { break; } // EOF
 
             buffer_pos += bytes;
 
@@ -286,25 +288,19 @@ impl VmaReader {
                 bail!("Wrong vma extent header uuid.");
             }
 
-            let block_count = head.block_count as usize;
+            let block_count = u16::from_be(head.block_count) as usize;
             let extent_size = VMA_EXTENT_HEADER_SIZE + block_count*VMA_BLOCK_SIZE;
 
             eprintln!("EXT: BLOCK {} COUNT {} SIZE {}", buffer_pos, block_count , extent_size );
 
-            buffer_pos = 0; continue;
+            if buffer_pos < extent_size { eprintln!("Need more bytes"); continue; } // read more bytes - FIXME!!!!
 
-            // FIXTHIS
-
-            if buffer_pos < extent_size { eprintln!("EXT:"); continue; } // read more bytes - FIXME!!!!
-
-            eprintln!("EXT: BLOCK COUNT {} SIZE {}", block_count , extent_size );
+            eprintln!("EXT: BLOCK {} COUNT {} SIZE {}", buffer_pos, block_count , extent_size );
 
             if buffer_pos > extent_size {
-                for i in 0..buffer_pos-extent_size {
-                    buffer[i] = buffer[i+extent_size];
-
-                }
-                //memmove(buf, buf + extent_size, buf_pos - extent_size);
+                eprintln!("COPY {} bytes", buffer_pos - extent_size);
+                let ptr = buffer.as_mut_ptr();
+                unsafe { std::ptr::copy(ptr.add(extent_size), ptr, buffer_pos - extent_size); }
                 buffer_pos = buffer_pos - extent_size;
             } else {
                 buffer_pos = 0;
