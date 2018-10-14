@@ -318,21 +318,21 @@ impl VmaReader {
 
                 Ok(bytes) => bytes,
             };
-            
+
             pos += bytes;
             if min < pos || bytes == 0 { break; }
         }
-          
+
         return Ok(pos);
     }
 
     fn restore(&mut self) -> Result<(), Error> {
         eprintln!("Starting restore");
 
-        let mut buffer = [0u8; VMA_MAX_EXTENT_SIZE];
+        let mut buffer = vec![0u8; VMA_MAX_EXTENT_SIZE];
 
         let mut read_count = 0;
-        
+
         let mut buffer_pos = 0;
 
         loop {
@@ -347,7 +347,7 @@ impl VmaReader {
                 }
                 break;
             }
- 
+
             // make sure we have at least the first extent
             let extent_size = VmaReader::next_extent_size(&buffer, 0)?;
 
@@ -397,7 +397,7 @@ impl VmaReader {
         }
 
         eprintln!("READ COUNT {}", read_count);
-        
+
         Ok(())
     }
 
