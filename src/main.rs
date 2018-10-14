@@ -307,20 +307,10 @@ impl VmaReader {
         Ok(head)
     }
 
-    fn restore(&mut self) -> Result<(), Error> {
-        eprintln!("Starting restore");
-
-        let mut buffer = [0u8; VMA_MAX_EXTENT_SIZE];
-
-        let mut buffer_pos = 0;
-
-        let mut read_count = 0;
-
+    fn fill_buffer(&mut self, buffer: &mut [u8], min: usize, current_pos: usize) -> Result<usize, Error> {
+        let mut pos = current_pos;
         loop {
-
-            read_count += 1;
-
-            let bytes = match self.fh.read(&mut buffer[buffer_pos..]) {
+            let bytes = match self.fh.read(&mut buffer[pos..]) {
                 Err(err) => {
                     if err.kind() == io::ErrorKind::Interrupted { continue; };
                     bail!("vma read error: {}", err);
@@ -328,26 +318,45 @@ impl VmaReader {
 
                 Ok(bytes) => bytes,
             };
+            
+            pos += bytes;
+            if min < pos || bytes == 0 { break; }
+        }
+          
+        return Ok(pos);
+    }
 
-            eprintln!("READ {} bytes", bytes);
+    fn restore(&mut self) -> Result<(), Error> {
+        eprintln!("Starting restore");
 
-            if bytes == 0 { break; } // EOF
+        let mut buffer = [0u8; VMA_MAX_EXTENT_SIZE];
 
-            buffer_pos += bytes;
+        let mut read_count = 0;
+        
+        let mut buffer_pos = 0;
 
-            if buffer_pos < VMA_EXTENT_HEADER_SIZE { continue; } // read more bytes
+        loop {
+            read_count += 1;
+
+            buffer_pos = self.fill_buffer(&mut buffer, VMA_EXTENT_HEADER_SIZE, buffer_pos)?;
 
             eprintln!("Buffer Length: {}", buffer_pos);
-
+            if buffer_pos < VMA_EXTENT_HEADER_SIZE {
+                if buffer_pos != 0 {
+                    bail!("Got unexpected end of file.");
+                }
+                break;
+            }
+ 
             // make sure we have at least the first extent
             let extent_size = VmaReader::next_extent_size(&buffer, 0)?;
 
             if buffer_pos < extent_size {  // read more bytes - FIXME - is this correct?
-                let require = &mut buffer[buffer_pos..extent_size];
-                self.fh.read_exact(require).
-                    or_else(|err| Err(format_err!("vma read error: {}", err)))?;
-                buffer_pos += require.len();
-                bail!("TEST THIS FIRST");
+                buffer_pos = self.fill_buffer(&mut buffer, extent_size, buffer_pos)?;
+                if buffer_pos < extent_size {
+                    bail!("Got unexpected end of file.");
+                }
+               //bail!("TEST THIS FIRST");
             }
 
             let mut cursor = 0;
@@ -388,6 +397,7 @@ impl VmaReader {
         }
 
         eprintln!("READ COUNT {}", read_count);
+        
         Ok(())
     }
 
