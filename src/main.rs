@@ -31,9 +31,11 @@ const VMA_MAX_EXTENT_SIZE: usize = (VMA_EXTENT_HEADER_SIZE+VMA_CLUSTER_SIZE*VMA_
 
 const VMA_MAX_CONFIGS: usize = 256;
 
+const BDRV_SECTOR_SIZE: usize = 512;
+
 #[derive(Debug)]
 struct VmaDeviceInfo {
-    size: u64, // device size in bytes
+    size: usize, // device size in bytes
     devname: String,
 }
 
@@ -216,7 +218,7 @@ impl VmaReader {
                 self.vmstate_stream = i;
             }
 
-            self.device_info[i] = Some(VmaDeviceInfo { devname, size: dih.size });
+            self.device_info[i] = Some(VmaDeviceInfo { devname, size: dih.size as usize });
         }
 
         for i in 0..VMA_MAX_CONFIGS {
@@ -262,7 +264,7 @@ impl VmaReader {
         Ok(extent_size)
     }
 
-    fn decode_extent_head(&self, buffer: &mut [u8], offset: usize) -> Result<&VmaExtentHeader, Error> {
+    fn decode_extent_head<'a>(&self, buffer: &'a mut [u8], offset: usize) -> Result<(&'a VmaExtentHeader, &'a [u8]), Error> {
 
         if buffer.len() < (offset + ::std::mem::size_of::<VmaExtentHeader>()) {
             bail!("Unable to read vma extent header - buffer too small (internal error).");
@@ -302,7 +304,7 @@ impl VmaReader {
             bail!("Unable to read vma extent - buffer too small (internal error).");
         }
 
-        Ok(head)
+        Ok((head, &buffer[offset..offset + extent_size]))
     }
 
     fn fill_buffer(&mut self, buffer: &mut [u8], min: usize, current_pos: usize) -> Result<usize, Error> {
@@ -322,6 +324,42 @@ impl VmaReader {
         }
 
         return Ok(pos);
+    }
+
+    fn restore_extent(&self, head: &VmaExtentHeader, buffer: &[u8]) -> Result<(), Error> {
+
+        eprintln!("restore extent start");
+
+        for i in 0..VMA_BLOCKS_PER_EXTENT {
+            let block_info = head.blockinfo[i];
+            let cluster_num = block_info & 0x0ffffffff;
+            let dev_id : usize = ((block_info >> 32) & 0xff) as usize;
+            let mask: u16 = (block_info >> (32+16)) as u16;
+
+            if dev_id == 0 { continue }; // unused blockinfo
+            if dev_id > 255 { // never happens
+                bail!("Got unexpected dev_id {}, dev_id - internal error");
+            }
+
+            let device_info = match &self.device_info[dev_id] {
+                Some(ref info) => info,
+                None => bail!("Detected unregistered dev_id '{}' inside vma extent header", dev_id),
+            };
+
+            eprintln!("block_info: {:X} cluster_num  {} dev_id {} mask {:X}", block_info, cluster_num, device_info.devname, mask);
+
+            let max_sectors: usize;
+
+
+            if dev_id != self.vmstate_stream {
+                max_sectors = device_info.size/BDRV_SECTOR_SIZE;
+            } else {
+                max_sectors = 0xffffffffffffffff; // no limit
+            }
+
+        }
+
+       return Ok(())
     }
 
     fn restore(&mut self) -> Result<(), Error> {
@@ -347,29 +385,31 @@ impl VmaReader {
             }
 
             // make sure we have at least the first extent
-            let extent_size = VmaReader::next_extent_size(&buffer, 0)?;
+            {
+                let extent_size = VmaReader::next_extent_size(&buffer, 0)?;
 
-            if buffer_pos < extent_size {  // read more bytes - FIXME - is this correct?
-                buffer_pos = self.fill_buffer(&mut buffer, extent_size, buffer_pos)?;
-                if buffer_pos < extent_size {
-                    bail!("Got unexpected end of file.");
+                if buffer_pos < extent_size {  // read more bytes - FIXME - is this correct?
+                    buffer_pos = self.fill_buffer(&mut buffer, extent_size, buffer_pos)?;
+                    if buffer_pos < extent_size {
+                        bail!("Got unexpected end of file.");
+                    }
+                    //bail!("TEST THIS FIRST");
                 }
-               //bail!("TEST THIS FIRST");
             }
 
             let mut cursor = 0;
 
             loop {
 
-                let head = self.decode_extent_head(&mut buffer, cursor)?;
+                { // limit mut borrow scope
+                    let (head, extent_buffer) = self.decode_extent_head(&mut buffer, cursor)?;
 
-                let extent_size = VMA_EXTENT_HEADER_SIZE + (head.block_count as usize)*VMA_BLOCK_SIZE;
+                    eprintln!("EXTENT: CURSOR {} SIZE {} BUFFER {}", cursor, extent_buffer.len(), buffer_pos);
 
-                eprintln!("EXTENT: CURSOR {} SIZE {} BUFFER {}", cursor, extent_size, buffer_pos);
+                    self.restore_extent(head, extent_buffer)?;
 
-                // extract extent here
-
-                cursor += extent_size;
+                    cursor += extent_buffer.len();
+                }
 
                 if buffer_pos > (cursor + VMA_EXTENT_HEADER_SIZE) {
                     let extent_size = VmaReader::next_extent_size(&buffer, cursor)?;
