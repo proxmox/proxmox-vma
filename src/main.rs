@@ -401,15 +401,12 @@ impl VmaReader {
 
 }
 
-fn main() {
+fn run() -> Result<(), Error> {
     let path = Path::new("/root/vzdump-qemu-400-2018_10_09-10_52_48.vma");
 
-    let mut vma = VmaReader::new(path).unwrap_or_else(|err| {
-        eprintln!("Error {}", err);
-        process::exit(-1);
-    });
+    let mut vma = VmaReader::new(path)?;
 
-    let head = vma.get_header().unwrap();
+    let head = vma.get_header()?;
 
     println!("LEN {}", ::std::mem::size_of::<VmaHeader>());
 
@@ -418,6 +415,16 @@ fn main() {
     println!("UUID {:?}", head.uuid);
     println!("MD5sum {:?}", head.md5sum);
 
-    vma.restore().unwrap();
+    vma.restore()?;
+
+    Ok(())
+}
+
+fn main() {
+
+    if let Err(err) = run() {
+        eprintln!("Error {}", err);
+        process::exit(-1);
+    };
 
 }
