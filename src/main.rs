@@ -246,7 +246,6 @@ impl VmaReader {
             bail!("Unable to read vma extent header - buffer too small (internal error).");
         }
 
-        // fixme: is this correct?? no copy?
         let head = unsafe { &mut * (buffer.as_ptr().add(offset) as *mut VmaExtentHeader) };
 
         if head.magic != VMA_EXTENT_MAGIC {
@@ -269,7 +268,6 @@ impl VmaReader {
             bail!("Unable to read vma extent header - buffer too small (internal error).");
         }
 
-        // fixme: is this correct?? no copy?
         let head = unsafe { &mut * (buffer.as_ptr().add(offset) as *mut VmaExtentHeader) };
 
         if head.magic != VMA_EXTENT_MAGIC {
