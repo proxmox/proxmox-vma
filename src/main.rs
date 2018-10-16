@@ -33,6 +33,8 @@ const VMA_MAX_CONFIGS: usize = 256;
 
 const BDRV_SECTOR_SIZE: usize = 512;
 
+static VMA_ZERO_CLUSTER: [u8; VMA_CLUSTER_SIZE] = [0u8; VMA_CLUSTER_SIZE];
+
 #[derive(Debug)]
 struct VmaDeviceInfo {
     size: usize, // device size in bytes
@@ -43,6 +45,7 @@ pub struct VmaReader {
     fh: File,
     device_info: Vec<Option<VmaDeviceInfo>>,
     vmstate_stream: usize,
+    restore_callback: fn(reader: &VmaReader, dev_id: usize, offset: usize, buffer: &[u8]),
     config_data: HashMap<String, Vec<u8>>,
     version: u32,
     ctime: u64,
@@ -93,6 +96,12 @@ struct VmaExtentHeader {
 
 
 impl VmaReader {
+    fn default_callback(_reader: &VmaReader, dev_id: usize, offset: usize, buffer: &[u8]) {
+        eprintln!("Default callback: {} offset {} len {}", dev_id, offset, buffer.len());
+
+        // do nothing
+    }
+
     fn new(path: &Path) -> Result<VmaReader, Error> {
         eprintln!("read_vma from {:?}", path);
 
@@ -109,6 +118,7 @@ impl VmaReader {
             version: 0,
             ctime: 0,
             uuid: Default::default(),
+            restore_callback: VmaReader::default_callback,
         };
 
         return Ok(res);
@@ -327,6 +337,8 @@ impl VmaReader {
 
         eprintln!("restore extent start");
 
+        let mut start = VMA_EXTENT_HEADER_SIZE;
+
         for i in 0..VMA_BLOCKS_PER_EXTENT {
             let block_info = head.blockinfo[i];
             let cluster_num = block_info & 0x0ffffffff;
@@ -345,18 +357,48 @@ impl VmaReader {
 
             eprintln!("block_info: {:X} cluster_num  {} dev_id {} mask {:X}", block_info, cluster_num, device_info.devname, mask);
 
-            let max_sectors: usize;
+            let max_size: usize;
 
+
+            let offset = (cluster_num as usize) * VMA_CLUSTER_SIZE;
 
             if dev_id != self.vmstate_stream {
-                max_sectors = device_info.size/BDRV_SECTOR_SIZE;
-            } else {
-                max_sectors = 0xffffffffffffffff; // no limit
+                if (offset + VMA_CLUSTER_SIZE) > device_info.size {
+                    bail!("Got wrong block address - write beyond end.");
+                }
             }
 
+            /* try to write whole clusters to speedup restore */
+            if mask == 0 {
+                (self.restore_callback)(&self, dev_id, offset, &VMA_ZERO_CLUSTER);
+            } else if mask == 0xffff {
+                let size = VMA_CLUSTER_SIZE;
+                if (start + size) > buffer.len() {
+                    bail!("Detected short vma extent - too many blocks.");
+                }
+                (self.restore_callback)(&self, dev_id, offset, &buffer[start..start+size]);
+                start+= size;
+            } else {
+                let mut tmp_buffer = vec![0u8; VMA_CLUSTER_SIZE];
+
+                let src = buffer.as_ptr();
+                let dest = tmp_buffer.as_mut_ptr();
+
+                for i in 0..16 {
+                    if (mask & (1<<i)) != 0 {
+                        let size = VMA_BLOCK_SIZE;
+                        if (start + size) > buffer.len() {
+                            bail!("Detected short vma extent - too many blocks.");
+                        }
+                        unsafe { std::ptr::copy(src.add(start), dest.add(i*VMA_BLOCK_SIZE), VMA_BLOCK_SIZE); }
+                        start += size;
+                    }
+                }
+                (self.restore_callback)(&self, dev_id, offset, &tmp_buffer);
+            }
         }
 
-       return Ok(())
+        return Ok(())
     }
 
     fn restore(&mut self) -> Result<(), Error> {
@@ -443,7 +485,7 @@ fn run() -> Result<(), Error> {
 
     let mut vma = VmaReader::new(path)?;
 
-    let head = vma.read_header()?;
+    vma.read_header()?;
 
     println!("LEN {}", ::std::mem::size_of::<VmaHeader>());
 
