@@ -483,7 +483,13 @@ impl VmaReader {
 }
 
 fn run() -> Result<(), Error> {
-    let path = Path::new("/root/vzdump-qemu-400-2018_10_09-10_52_48.vma");
+    let args: Vec<::std::ffi::OsString> =
+        ::std::env::args_os().skip(1).collect();
+    let path = if args.is_empty() {
+        Path::new("/root/vzdump-qemu-400-2018_10_09-10_52_48.vma")
+    } else {
+        Path::new(&args[0])
+    };
 
     let mut vma = VmaReader::new(path, VmaReader::default_callback)?;
 
