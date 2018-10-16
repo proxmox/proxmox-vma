@@ -41,11 +41,13 @@ struct VmaDeviceInfo {
     devname: String,
 }
 
+type VmaReaderCallback = fn(reader: &VmaReader, dev_id: usize, offset: usize, buffer: &[u8]);
+
 pub struct VmaReader {
     fh: File,
     device_info: Vec<Option<VmaDeviceInfo>>,
     vmstate_stream: usize,
-    restore_callback: fn(reader: &VmaReader, dev_id: usize, offset: usize, buffer: &[u8]),
+    restore_callback: VmaReaderCallback,
     config_data: HashMap<String, Vec<u8>>,
     version: u32,
     ctime: u64,
@@ -102,7 +104,7 @@ impl VmaReader {
         // do nothing
     }
 
-    fn new(path: &Path) -> Result<VmaReader, Error> {
+    fn new(path: &Path, callback: VmaReaderCallback) -> Result<VmaReader, Error> {
         eprintln!("read_vma from {:?}", path);
 
         let fh = File::open(path)?;
@@ -118,7 +120,7 @@ impl VmaReader {
             version: 0,
             ctime: 0,
             uuid: Default::default(),
-            restore_callback: VmaReader::default_callback,
+            restore_callback: callback,
         };
 
         return Ok(res);
@@ -483,7 +485,7 @@ impl VmaReader {
 fn run() -> Result<(), Error> {
     let path = Path::new("/root/vzdump-qemu-400-2018_10_09-10_52_48.vma");
 
-    let mut vma = VmaReader::new(path)?;
+    let mut vma = VmaReader::new(path, VmaReader::default_callback)?;
 
     vma.read_header()?;
 
