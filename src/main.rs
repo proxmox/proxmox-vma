@@ -17,8 +17,8 @@ use std::collections::HashMap;
 const VMA_HEADER_MIN_SIZE: usize = 4096*3; // sizeof(VmaHeader)
 const VMA_HEADER_MAX_SIZE: usize = 4096*1024; // fixme:??
 
-const VMA_MAGIC: [u8; 4] = [b'V', b'M', b'A', 0x00 ];
-const VMA_EXTENT_MAGIC: [u8; 4] = [b'V', b'M', b'A', b'E'];
+const VMA_MAGIC: [u8; 4] = *b"VMA\0";
+const VMA_EXTENT_MAGIC: [u8; 4] = *b"VMAE";
 
 const VMA_BLOCK_BITS: usize = 12;
 const VMA_BLOCK_SIZE: usize = (1<<VMA_BLOCK_BITS);
