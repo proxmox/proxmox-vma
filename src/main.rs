@@ -44,6 +44,8 @@ pub struct VmaReader {
     device_info: Vec<Option<VmaDeviceInfo>>,
     vmstate_stream: usize,
     config_data: HashMap<String, Vec<u8>>,
+    version: u32,
+    ctime: u64,
     uuid: [u8; 16],
 }
 
@@ -104,14 +106,16 @@ impl VmaReader {
             device_info: device_info,
             vmstate_stream: 0,
             config_data: HashMap::new(),
+            version: 0,
+            ctime: 0,
             uuid: Default::default(),
         };
 
         return Ok(res);
     }
 
-    fn get_header(&mut self) -> Result<VmaHeader, Error> {
-        eprintln!("enter get_header");
+    fn read_header(&mut self) -> Result<(), Error> {
+        eprintln!("enter read_header");
 
         self.fh.seek(io::SeekFrom::Start(0))?;
 
@@ -120,23 +124,18 @@ impl VmaReader {
             bail!("Detected unexpected header size {} - internal error", header_size);
         }
 
-        let mut head : VmaHeader;
+        let mut buffer = vec![0u8; VMA_HEADER_MIN_SIZE];
+        self.fh.read_exact(&mut buffer).
+            or_else(|err| Err(format_err!("Can't read vma header - {}", err)))?;
+
+        let head = unsafe { &mut * (buffer.as_ptr() as *mut VmaHeader) };
 
         let mut md5ctx = md5::Context::new();
 
-        let stored_md5sum;
+        let stored_md5sum = head.md5sum;
+        head.md5sum = [0u8; 16];
 
-        unsafe {
-            head = ::std::mem::uninitialized();
-            let mut buffer = slice::from_raw_parts_mut(&mut head as *mut VmaHeader as *mut u8, header_size);
-            self.fh.read_exact(&mut buffer).
-                or_else(|err| Err(format_err!("Can't read vma header - {}", err)))?;
-
-            stored_md5sum = head.md5sum;
-            head.md5sum = [0u8; 16];
-
-            md5ctx.consume(&buffer);
-        }
+        md5ctx.consume(&buffer);
 
         if head.magic != VMA_MAGIC {
             bail!("Not a vma file - wrong magic number.");
@@ -144,8 +143,8 @@ impl VmaReader {
 
         self.uuid = head.uuid;
 
-        head.version = u32::from_be(head.version);
-        head.ctime = u64::from_be(head.ctime);
+        self.version = u32::from_be(head.version);
+        self.ctime = u64::from_be(head.ctime);
 
         head.blob_buffer_offset = u32::from_be(head.blob_buffer_offset);
         head.blob_buffer_size = u32::from_be(head.blob_buffer_size);
@@ -181,7 +180,6 @@ impl VmaReader {
         let mut bstart = (head.blob_buffer_offset as usize) + 1 - VMA_HEADER_MIN_SIZE;
         let bend = (head.blob_buffer_offset as usize) + (head.blob_buffer_size as usize) - VMA_HEADER_MIN_SIZE;
 
-
         eprintln!("BSTART {} BEND {}", bstart, bend);
 
         let mut blobs: HashMap<u32, &[u8]> = HashMap::new();
@@ -200,7 +198,6 @@ impl VmaReader {
             blobs.insert(bstart as u32, data);
             bstart += size + 2;
         }
-
 
         for (i, dih) in head.dev_info.iter_mut().enumerate() {
             dih.devname_ptr = u32::from_be(dih.devname_ptr);
@@ -239,7 +236,7 @@ impl VmaReader {
             self.config_data.insert(config_name, data_blob.to_vec());
         }
 
-        return Ok(head);
+        return Ok(());
     }
 
     fn next_extent_size(buffer: &[u8], offset: usize) -> Result<usize, Error> {
@@ -446,14 +443,12 @@ fn run() -> Result<(), Error> {
 
     let mut vma = VmaReader::new(path)?;
 
-    let head = vma.get_header()?;
+    let head = vma.read_header()?;
 
     println!("LEN {}", ::std::mem::size_of::<VmaHeader>());
 
-    println!("Magic {:?}", head.magic);
-    println!("Version {}", head.version);
-    println!("UUID {:?}", head.uuid);
-    println!("MD5sum {:?}", head.md5sum);
+     println!("Version {}", vma.version);
+    println!("UUID {:?}", vma.uuid);
 
     vma.restore()?;
 
