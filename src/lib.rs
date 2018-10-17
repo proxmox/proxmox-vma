@@ -474,3 +474,59 @@ impl VmaReader {
     }
 
 }
+
+
+use std::ffi::CStr;
+use std::os::raw::{c_char, c_int};
+use std::ptr;
+
+#[no_mangle]
+pub extern "C" fn vma_reader_create(ptr: *const c_char) -> *mut VmaReader {
+    let cstr = unsafe { CStr::from_ptr(ptr) };
+
+    let path = match cstr.to_str() {
+        Ok(s) => {
+            Path::new(s)
+        }
+        Err(_) => {
+            return ptr::null_mut();
+        }
+    };
+
+    let vma = VmaReader::new(path, VmaReader::default_callback).unwrap();
+
+    let mybox = Box::new(vma);
+
+    Box::into_raw(mybox)
+}
+
+#[no_mangle]
+pub extern "C" fn vma_reader_restore(vma: *mut VmaReader) -> c_int {
+    if vma.is_null() {
+        // fixme: error
+        return -1 as c_int;
+    }
+
+    let vma = unsafe { &mut *vma; };
+
+    if let Err(err) = vma.read_header() {
+        // fixme: error
+        return -1 as c_int;
+    }
+
+    if let Err(err) = vma.restore() {
+        // fixme: error
+        return -1 as c_int;
+    }
+
+    return 0 as c_int;
+}
+
+#[no_mangle]
+pub extern "C" fn vma_reader_destroy(vma: *mut VmaReader) {
+
+    if vma.is_null() { return; }
+
+    // convert the raw pointer back to a Box<VmaReader>
+    unsafe { Box::from_raw(vma); } // drop it
+}
