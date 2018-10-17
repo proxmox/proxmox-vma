@@ -1,5 +1,5 @@
 [package]
-name = "vmatest"
+name = "proxmox-backup"
 version = "0.1.0"
 authors = ["root"]
 
