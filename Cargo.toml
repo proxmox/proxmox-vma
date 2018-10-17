@@ -2,6 +2,7 @@
 name = "Proxmox Backup"
 version = "0.1.0"
 authors = ["Dietmar Maurer <dietmar@proxmox.com>"]
+build = "build.rs" # generate C bindings.h
 
 [lib]
 name = "proxmox_backup"
@@ -14,6 +15,8 @@ crate-type = ["rlib", "dylib"] # could be `staticlib` as well
 name = "vmatest"
 path = "src/bin/vmatest.rs"
 
+[build-dependencies]
+cbindgen = "0.6.5"
 
 [dependencies]
 md5 = "0.4.0"

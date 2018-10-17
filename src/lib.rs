@@ -509,6 +509,7 @@ pub extern "C" fn vma_reader_restore(vma: *mut VmaReader) -> c_int {
 
     let vma = unsafe { &mut *vma; };
 
+    /*
     if let Err(err) = vma.read_header() {
         // fixme: error
         return -1 as c_int;
@@ -518,7 +519,7 @@ pub extern "C" fn vma_reader_restore(vma: *mut VmaReader) -> c_int {
         // fixme: error
         return -1 as c_int;
     }
-
+    */
     return 0 as c_int;
 }
 
