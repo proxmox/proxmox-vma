@@ -40,7 +40,7 @@ struct VmaDeviceInfo {
 type VmaReaderCallback = fn(reader: &VmaReader, dev_id: usize, offset: usize, buffer: &[u8]);
 
 pub struct VmaReader {
-    fh: File,
+    fh: Box<Read>,
     device_info: Vec<Option<VmaDeviceInfo>>,
     vmstate_stream: usize,
     restore_callback: VmaReaderCallback,
@@ -109,7 +109,7 @@ impl VmaReader {
         for _ in 0..256 { device_info.push(None) }
 
         let res = VmaReader {
-            fh,
+            fh: Box::new(fh),
             device_info: device_info,
             vmstate_stream: 0,
             config_data: HashMap::new(),
@@ -124,8 +124,6 @@ impl VmaReader {
 
     pub fn read_header(&mut self) -> Result<(), Error> {
         eprintln!("enter read_header");
-
-        self.fh.seek(io::SeekFrom::Start(0))?;
 
         let header_size = ::std::mem::size_of::<VmaHeader>();
         if header_size != VMA_HEADER_MIN_SIZE {
