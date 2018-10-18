@@ -37,8 +37,8 @@ struct VmaDeviceInfo {
     devname: String,
 }
 
-type VmaReaderCallback = fn(reader: &VmaReader, dev_id: usize, offset: usize, buffer: &[u8]) -> usize;
-type VmaReaderCCallback = extern fn(cbdata: *const c_void, dev_id: usize,  offset: usize, buffer: *const c_uchar, buffer_len: usize) -> usize;
+type VmaReaderCallback = fn(reader: &VmaReader, dev_id: usize, offset: usize, buffer: &[u8]) -> Result<(), Error>;
+type VmaReaderCCallback = extern fn(cbdata: *const c_void, dev_id: usize,  offset: usize, buffer: *const c_uchar, buffer_len: usize) -> c_int;
 
 pub struct VmaReader {
     fh: Box<Read>,
@@ -97,14 +97,16 @@ struct VmaExtentHeader {
 
 
 impl VmaReader {
-    pub fn default_callback(reader: &VmaReader, dev_id: usize, offset: usize, buffer: &[u8]) -> usize {
+    pub fn default_callback(reader: &VmaReader, dev_id: usize, offset: usize, buffer: &[u8]) -> Result<(), Error> {
         eprintln!("Default callback: {} offset {} len {}", dev_id, offset, buffer.len());
 
         if let Some(callback) = reader.c_callback {
-            return callback(reader.c_callback_data, dev_id, offset, buffer.as_ptr(), buffer.len());
+            if callback(reader.c_callback_data, dev_id, offset, buffer.as_ptr(), buffer.len()) != 0 {
+                bail!("Got error from C restore callback - aborting.");
+            }
         }
-        // do nothing
-        buffer.len()
+
+        Ok(())
     }
 
     pub fn new_from_path(path: &Path) -> Result<VmaReader, Error> {
@@ -386,13 +388,13 @@ impl VmaReader {
 
             /* try to write whole clusters to speedup restore */
             if mask == 0 {
-                (self.restore_callback)(&self, dev_id, offset, &VMA_ZERO_CLUSTER);
+                (self.restore_callback)(&self, dev_id, offset, &VMA_ZERO_CLUSTER)?;
             } else if mask == 0xffff {
                 let size = VMA_CLUSTER_SIZE;
                 if (start + size) > buffer.len() {
                     bail!("Detected short vma extent - too many blocks.");
                 }
-                (self.restore_callback)(&self, dev_id, offset, &buffer[start..start+size]);
+                (self.restore_callback)(&self, dev_id, offset, &buffer[start..start+size])?;
                 start+= size;
             } else {
                 let mut tmp_buffer = vec![0u8; VMA_CLUSTER_SIZE];
@@ -410,7 +412,7 @@ impl VmaReader {
                         start += size;
                     }
                 }
-                (self.restore_callback)(&self, dev_id, offset, &tmp_buffer);
+                (self.restore_callback)(&self, dev_id, offset, &tmp_buffer)?;
             }
         }
 
