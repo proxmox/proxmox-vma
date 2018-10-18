@@ -100,29 +100,38 @@ impl VmaReader {
         // do nothing
     }
 
-    pub fn new(path: &Path, callback: VmaReaderCallback) -> Result<VmaReader, Error> {
-        eprintln!("read_vma from {:?}", path);
-
+    pub fn new_from_path(path: &Path) -> Result<VmaReader, Error> {
         let fh = File::open(path)?;
+
+        VmaReader::new(Box::new(fh))
+    }
+
+    pub fn new(fh: Box<Read>) -> Result<VmaReader, Error> {
 
         let mut device_info = Vec::new();
         for _ in 0..256 { device_info.push(None) }
 
-        let res = VmaReader {
-            fh: Box::new(fh),
+        let mut res = VmaReader {
+            fh,
             device_info: device_info,
             vmstate_stream: 0,
             config_data: HashMap::new(),
             version: 0,
             ctime: 0,
             uuid: Default::default(),
-            restore_callback: callback,
+            restore_callback: VmaReader::default_callback,
         };
+
+        res.read_header()?;
 
         return Ok(res);
     }
 
-    pub fn read_header(&mut self) -> Result<(), Error> {
+    pub fn set_callback(&mut self, callback: VmaReaderCallback) {
+        self.restore_callback = callback;
+    }
+
+    fn read_header(&mut self) -> Result<(), Error> {
         eprintln!("enter read_header");
 
         let header_size = ::std::mem::size_of::<VmaHeader>();
@@ -491,7 +500,12 @@ pub extern "C" fn vma_reader_create(ptr: *const c_char) -> *mut VmaReader {
         }
     };
 
-    let vma = VmaReader::new(path, VmaReader::default_callback).unwrap();
+    let vma = match VmaReader::new_from_path(path) {
+        Ok(vma) => vma,
+        Err(_) => {
+            return ptr::null_mut();
+        }
+    };
 
     let mybox = Box::new(vma);
 

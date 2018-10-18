@@ -12,9 +12,11 @@ use proxmox_backup::VmaReader;
 fn run() -> Result<(), Error> {
     let path = Path::new("/root/vzdump-qemu-400-2018_10_09-10_52_48.vma");
 
-    let mut vma = VmaReader::new(path, VmaReader::default_callback)?;
+    let mut vma = VmaReader::new_from_path(path)?;
 
-    vma.read_header()?;
+    //VmaReader::default_callback)?;
+
+    //vma.read_header()?;
 
     println!("Version {}", vma.version);
     println!("UUID {:?}", vma.uuid);
