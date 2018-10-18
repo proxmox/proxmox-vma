@@ -7,7 +7,9 @@ use failure::Error;
 use std::io;
 use std::io::prelude::*;
 use std::fs::File;
-//use std::str;
+use std::ffi::CStr;
+use std::os::raw::{c_char, c_uchar, c_int, c_void};
+use std::ptr;
 
 use std::path::Path;
 use std::collections::HashMap;
@@ -498,10 +500,6 @@ impl VmaReader {
 
 }
 
-
-use std::ffi::CStr;
-use std::os::raw::{c_char, c_uchar, c_int, c_void};
-use std::ptr;
 
 #[no_mangle]
 pub extern "C" fn vma_reader_create(ptr: *const c_char) -> *mut VmaReader {
