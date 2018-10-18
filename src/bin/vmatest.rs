@@ -21,7 +21,8 @@ fn run() -> Result<(), Error> {
     println!("Version {}", vma.version);
     println!("UUID {:?}", vma.uuid);
 
-    vma.restore()?;
+    //vma.restore()?;
+    vma.print_content();
 
     Ok(())
 }

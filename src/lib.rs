@@ -1,4 +1,5 @@
 extern crate md5;
+extern crate chrono;
 
 // see: https://boats.gitlab.io/failure/
 #[macro_use] extern crate failure;
@@ -13,6 +14,7 @@ use std::ptr;
 
 use std::path::Path;
 use std::collections::HashMap;
+use chrono::{TimeZone, Local};
 
 const VMA_HEADER_MIN_SIZE: usize = 4096*3; // sizeof(VmaHeader)
 const VMA_HEADER_MAX_SIZE: usize = 4096*1024; // fixme:??
@@ -51,7 +53,7 @@ pub struct VmaReader {
     c_callback_data: *const c_void,
     config_data: HashMap<String, Vec<u8>>,
     pub version: u32,
-    pub ctime: u64,
+    pub ctime: i64,
     pub uuid: [u8; 16],
 }
 
@@ -71,7 +73,7 @@ struct VmaHeader {
     magic: [u8; 4],
     version: u32,
     uuid: [u8; 16],
-    ctime: u64,
+    ctime: i64,
     md5sum: [u8; 16],
 
     blob_buffer_offset: u32,
@@ -177,7 +179,7 @@ impl VmaReader {
         self.uuid = head.uuid;
 
         self.version = u32::from_be(head.version);
-        self.ctime = u64::from_be(head.ctime);
+        self.ctime = i64::from_be(head.ctime);
 
         head.blob_buffer_offset = u32::from_be(head.blob_buffer_offset);
         head.blob_buffer_size = u32::from_be(head.blob_buffer_size);
@@ -498,8 +500,25 @@ impl VmaReader {
         Ok(())
     }
 
-}
+    pub fn print_content(&mut self) {
 
+        for (name, cdata) in self.config_data.iter() {
+            println!("CFG: size: {} name: {}", cdata.len(), name);
+        }
+
+        for i in 1..255 {
+            if let Some(ref info) = self.device_info[i] {
+                if i == self.vmstate_stream {
+                    println!("VMSTATE: dev_id={} memory: {}", i, info.size);
+                } else {
+                    println!("DEV: dev_id={} size: {} devname: {}", i, info.size, info.devname);
+                }
+            }
+        }
+
+        println!("CTIME: {}", chrono::Local.timestamp(self.ctime, 0).format("%c"));
+    }
+}
 
 #[no_mangle]
 pub extern "C" fn vma_reader_create(ptr: *const c_char) -> *mut VmaReader {
@@ -555,6 +574,15 @@ pub extern "C" fn vma_reader_restore(vma: *mut VmaReader) -> c_int {
     }
 
     return 0 as c_int;
+}
+
+#[no_mangle]
+pub extern "C" fn vma_reader_print_content(vma: *mut VmaReader) {
+    assert!(!vma.is_null());
+
+    let vma = unsafe { &mut *vma };
+
+    vma.print_content();
 }
 
 #[no_mangle]

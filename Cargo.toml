@@ -22,3 +22,4 @@ cbindgen = "0.6.5"
 md5 = "0.4.0"
 failure = { git = "https://github.com/rust-lang-nursery/failure.git", branch = "master" }
 failure_derive = { git = "https://github.com/withoutboats/failure_derive.git", branch = "master" }
+chrono = "0.4.6" # Date and time library for Rust
