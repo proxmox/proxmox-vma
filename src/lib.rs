@@ -37,13 +37,16 @@ struct VmaDeviceInfo {
     devname: String,
 }
 
-type VmaReaderCallback = fn(reader: &VmaReader, dev_id: usize, offset: usize, buffer: &[u8]);
+type VmaReaderCallback = fn(reader: &VmaReader, dev_id: usize, offset: usize, buffer: &[u8]) -> usize;
+type VmaReaderCCallback = extern fn(cbdata: *const c_void, dev_id: usize,  offset: usize, buffer: *const c_uchar, buffer_len: usize) -> usize;
 
 pub struct VmaReader {
     fh: Box<Read>,
     device_info: Vec<Option<VmaDeviceInfo>>,
     vmstate_stream: usize,
     restore_callback: VmaReaderCallback,
+    c_callback: Option<VmaReaderCCallback>,
+    c_callback_data: *const c_void,
     config_data: HashMap<String, Vec<u8>>,
     pub version: u32,
     pub ctime: u64,
@@ -94,10 +97,14 @@ struct VmaExtentHeader {
 
 
 impl VmaReader {
-    pub fn default_callback(_reader: &VmaReader, dev_id: usize, offset: usize, buffer: &[u8]) {
+    pub fn default_callback(reader: &VmaReader, dev_id: usize, offset: usize, buffer: &[u8]) -> usize {
         eprintln!("Default callback: {} offset {} len {}", dev_id, offset, buffer.len());
 
+        if let Some(callback) = reader.c_callback {
+            return callback(reader.c_callback_data, dev_id, offset, buffer.as_ptr(), buffer.len());
+        }
         // do nothing
+        buffer.len()
     }
 
     pub fn new_from_path(path: &Path) -> Result<VmaReader, Error> {
@@ -120,6 +127,8 @@ impl VmaReader {
             ctime: 0,
             uuid: Default::default(),
             restore_callback: VmaReader::default_callback,
+            c_callback: None,
+            c_callback_data: ptr::null(),
         };
 
         res.read_header()?;
@@ -129,6 +138,11 @@ impl VmaReader {
 
     pub fn set_callback(&mut self, callback: VmaReaderCallback) {
         self.restore_callback = callback;
+    }
+
+    pub fn set_c_callback(&mut self, callback_data: *const c_void, callback: VmaReaderCCallback) {
+        self.c_callback = Some(callback);
+        self.c_callback_data = callback_data;
     }
 
     fn read_header(&mut self) -> Result<(), Error> {
@@ -484,7 +498,7 @@ impl VmaReader {
 
 
 use std::ffi::CStr;
-use std::os::raw::{c_char, c_int};
+use std::os::raw::{c_char, c_uchar, c_int, c_void};
 use std::ptr;
 
 #[no_mangle]
@@ -510,6 +524,15 @@ pub extern "C" fn vma_reader_create(ptr: *const c_char) -> *mut VmaReader {
     let mybox = Box::new(vma);
 
     Box::into_raw(mybox)
+}
+
+#[no_mangle]
+pub extern "C" fn vma_reader_set_callback(vma: *mut VmaReader, callback_data: *const c_void, callback: VmaReaderCCallback) {
+    assert!(!vma.is_null());
+
+    let vma = unsafe { &mut *vma };
+
+    vma.set_c_callback(callback_data, callback);
 }
 
 #[no_mangle]
