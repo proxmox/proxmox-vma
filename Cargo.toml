@@ -9,7 +9,7 @@ name = "proxmox_backup"
 path = "src/lib.rs"
 version = "0.1.0"
 authors = ["Dietmar Maurer <dietmar@proxmox.com>"]
-crate-type = ["rlib", "dylib"] # could be `staticlib` as well
+crate-type = ["rlib", "dylib", "staticlib"] # could be `staticlib` as well
 
 [[bin]]
 name = "vmatest"

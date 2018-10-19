@@ -1,30 +1,43 @@
+use failure::Error;
+
 use std::os::raw::{c_char, c_uchar, c_int, c_void};
 use std::ptr;
-use std::ffi::CStr;
+use std::ffi::{CStr, CString};
 
 use std::path::Path;
 
 use super::vmareader::*;
 
+#[no_mangle]
+pub extern "C" fn vma_destroy_error(ptr: * mut c_char) {
+    unsafe { CString::from_raw(ptr); }
+}
 
+macro_rules! raise_error_null {
+    ($error:ident, $err:expr) => {{
+        let errmsg = CString::new($err.to_string()).unwrap(); // fixme
+        unsafe { *$error =  errmsg.into_raw(); }
+        return ptr::null_mut();
+    }}
+}
 
 #[no_mangle]
-pub extern "C" fn vma_reader_create(ptr: *const c_char) -> *mut VmaReader {
+pub extern "C" fn vma_reader_create(ptr: *const c_char, error: * mut * const c_char) -> *mut VmaReader {
     let cstr = unsafe { CStr::from_ptr(ptr) };
 
     let path = match cstr.to_str() {
         Ok(s) => {
             Path::new(s)
         }
-        Err(_) => {
-            return ptr::null_mut();
+        Err(err) => {
+            raise_error_null!(error, err);
         }
     };
 
     let vma = match VmaReader::new_from_path(path) {
         Ok(vma) => vma,
-        Err(_) => {
-            return ptr::null_mut();
+        Err(err) => {
+            raise_error_null!(error, err);
         }
     };
 
