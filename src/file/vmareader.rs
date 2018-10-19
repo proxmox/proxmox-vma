@@ -1,19 +1,15 @@
-
-
 use failure::Error;
 
 use std::io;
 use std::io::prelude::*;
 use std::fs::File;
-use std::ffi::CStr;
-use std::os::raw::{c_char, c_uchar, c_int, c_void};
+use std::os::raw::{c_void, c_uchar, c_int};
 use std::ptr;
 
 use std::path::Path;
 use std::collections::HashMap;
-use chrono::{TimeZone, Local};
 use md5;
-use chrono;
+use chrono::{Local, TimeZone};
 
 const VMA_HEADER_MIN_SIZE: usize = 4096*3; // sizeof(VmaHeader)
 const VMA_HEADER_MAX_SIZE: usize = 4096*1024; // fixme:??
@@ -515,7 +511,7 @@ impl VmaReader {
             }
         }
 
-        println!("CTIME: {}", chrono::Local.timestamp(self.ctime, 0).format("%c"));
+        println!("CTIME: {}", Local.timestamp(self.ctime, 0).format("%c"));
     }
 }
 
