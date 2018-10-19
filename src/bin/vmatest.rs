@@ -4,9 +4,10 @@ use failure::Error;
 use std::process;
 use std::path::Path;
 
+//extern crate proxmox_common;
 extern crate proxmox_backup;
 
-use proxmox_backup::VmaReader;
+use proxmox_backup::file::VmaReader;
 
 
 fn run() -> Result<(), Error> {
