@@ -10,6 +10,7 @@ use std::path::Path;
 use std::collections::HashMap;
 use md5;
 use chrono::{Local, TimeZone};
+use bitvec::*;
 
 const VMA_HEADER_MIN_SIZE: usize = 4096*3; // sizeof(VmaHeader)
 const VMA_HEADER_MAX_SIZE: usize = 4096*1024; // fixme:??
@@ -34,6 +35,7 @@ static VMA_ZERO_CLUSTER: [u8; VMA_CLUSTER_SIZE] = [0u8; VMA_CLUSTER_SIZE];
 struct VmaDeviceInfo {
     size: usize, // device size in bytes
     devname: String,
+    bitmap: BitVec,
 }
 
 type VmaReaderCallback = fn(reader: &VmaReader, dev_id: usize, offset: usize, buffer: &[u8]) -> Result<(), Error>;
@@ -241,11 +243,14 @@ impl VmaReader {
             let devname = String::from_utf8(data.to_vec()).
                 or_else(|err| Err(format_err!("Cant decode device name, {}", err)))?;
 
+            let bitmap;
             if devname == "vmstate" {
                 self.vmstate_stream = i;
+                bitmap = BitVec::new(); // empty, not used at all
+            } else {
+                bitmap = bitvec!(0; ((dih.size as usize)+ VMA_CLUSTER_SIZE -1)/VMA_CLUSTER_SIZE);
             }
-
-            self.device_info[i] = Some(VmaDeviceInfo { devname, size: dih.size as usize });
+            self.device_info[i] = Some(VmaDeviceInfo { devname, size: dih.size as usize, bitmap });
         }
 
         for i in 0..VMA_MAX_CONFIGS {
@@ -353,7 +358,7 @@ impl VmaReader {
         return Ok(pos);
     }
 
-    fn restore_extent(&self, head: &VmaExtentHeader, buffer: &[u8]) -> Result<(), Error> {
+    fn restore_extent(&mut self, head: &VmaExtentHeader, buffer: &[u8]) -> Result<(), Error> {
 
         eprintln!("restore extent start");
 
@@ -361,7 +366,7 @@ impl VmaReader {
 
         for i in 0..VMA_BLOCKS_PER_EXTENT {
             let block_info = head.blockinfo[i];
-            let cluster_num = block_info & 0x0ffffffff;
+            let cluster_num = (block_info as usize) & 0x0ffffffff;
             let dev_id : usize = ((block_info >> 32) & 0xff) as usize;
             let mask: u16 = (block_info >> (32+16)) as u16;
 
@@ -370,20 +375,28 @@ impl VmaReader {
                 bail!("Got unexpected dev_id {}, dev_id - internal error");
             }
 
-            let device_info = match &self.device_info[dev_id] {
-                Some(ref info) => info,
+            let offset = (cluster_num as usize) * VMA_CLUSTER_SIZE;
+
+            match &mut self.device_info[dev_id] {
+                Some(device_info) => {
+
+                    if dev_id != self.vmstate_stream {
+
+                        if device_info.bitmap.get(cluster_num) == true {
+                           bail!("Detected duplicate vma cluster '{}'.", cluster_num);
+                        }
+
+                        device_info.bitmap.set(cluster_num, true);
+
+                        if (offset + VMA_CLUSTER_SIZE) > device_info.size {
+                            bail!("Got wrong block address - write beyond end.");
+                        }
+                    }
+                },
                 None => bail!("Detected unregistered dev_id '{}' inside vma extent header", dev_id),
             };
 
-            eprintln!("block_info: {:X} cluster_num  {} dev_id {} mask {:X}", block_info, cluster_num, device_info.devname, mask);
-
-            let offset = (cluster_num as usize) * VMA_CLUSTER_SIZE;
-
-            if dev_id != self.vmstate_stream {
-                if (offset + VMA_CLUSTER_SIZE) > device_info.size {
-                    bail!("Got wrong block address - write beyond end.");
-                }
-            }
+            eprintln!("block_info: {:X} cluster_num  {} dev_id {} mask {:X}", block_info, cluster_num, dev_id, mask);
 
             /* try to write whole clusters to speedup restore */
             if mask == 0 {
@@ -491,6 +504,17 @@ impl VmaReader {
         }
 
         eprintln!("READ COUNT {}", read_count);
+
+        for i in 1..255 {
+            if let Some(ref info) = self.device_info[i] {
+                if i != self.vmstate_stream {
+                    if info.bitmap.all() == false {
+                        bail!("Detected incomplete restore ({} missing vma clusters, dev_id = {})",
+                              info.bitmap.count_zero(), i);
+                    }
+                }
+            }
+        }
 
         Ok(())
     }

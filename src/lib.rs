@@ -1,5 +1,7 @@
 extern crate md5;
 extern crate chrono;
+extern crate bitvec;
+
 // see: https://boats.gitlab.io/failure/
 #[macro_use] extern crate failure;
 
