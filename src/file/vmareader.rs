@@ -38,16 +38,10 @@ struct VmaDeviceInfo {
     bitmap: BitVec,
 }
 
-type VmaReaderCallback = fn(reader: &VmaReader, dev_id: usize, offset: usize, buffer: &[u8]) -> Result<(), Error>;
-pub type VmaReaderCCallback = extern fn(cbdata: *const c_void, dev_id: usize,  offset: usize, buffer: *const c_uchar, buffer_len: usize) -> c_int;
-
 pub struct VmaReader {
     fh: Box<Read>,
     device_info: Vec<Option<VmaDeviceInfo>>,
     vmstate_stream: usize,
-    restore_callback: VmaReaderCallback,
-    c_callback: Option<VmaReaderCCallback>,
-    c_callback_data: *const c_void,
     config_data: HashMap<String, Vec<u8>>,
     pub version: u32,
     pub ctime: i64,
@@ -98,18 +92,6 @@ struct VmaExtentHeader {
 
 
 impl VmaReader {
-    pub fn default_callback(reader: &VmaReader, dev_id: usize, offset: usize, buffer: &[u8]) -> Result<(), Error> {
-        eprintln!("Default callback: {} offset {} len {}", dev_id, offset, buffer.len());
-
-        if let Some(callback) = reader.c_callback {
-            if callback(reader.c_callback_data, dev_id, offset, buffer.as_ptr(), buffer.len()) != 0 {
-                bail!("Got error from C restore callback - aborting.");
-            }
-        }
-
-        Ok(())
-    }
-
     pub fn new_from_path(path: &Path) -> Result<VmaReader, Error> {
         let fh = File::open(path)?;
 
@@ -129,23 +111,11 @@ impl VmaReader {
             version: 0,
             ctime: 0,
             uuid: Default::default(),
-            restore_callback: VmaReader::default_callback,
-            c_callback: None,
-            c_callback_data: ptr::null(),
         };
 
         res.read_header()?;
 
         return Ok(res);
-    }
-
-    pub fn set_callback(&mut self, callback: VmaReaderCallback) {
-        self.restore_callback = callback;
-    }
-
-    pub fn set_c_callback(&mut self, callback_data: *const c_void, callback: VmaReaderCCallback) {
-        self.c_callback = Some(callback);
-        self.c_callback_data = callback_data;
     }
 
     fn read_header(&mut self) -> Result<(), Error> {
@@ -358,7 +328,8 @@ impl VmaReader {
         return Ok(pos);
     }
 
-    fn restore_extent(&mut self, head: &VmaExtentHeader, buffer: &[u8]) -> Result<(), Error> {
+    fn restore_extent<F>(&mut self, head: &VmaExtentHeader, buffer: &[u8], cb: F) -> Result<(), Error>
+        where F: Fn(&VmaReader, usize, usize, &[u8]) -> Result<(), Error> {
 
         eprintln!("restore extent start");
 
@@ -400,13 +371,13 @@ impl VmaReader {
 
             /* try to write whole clusters to speedup restore */
             if mask == 0 {
-                (self.restore_callback)(&self, dev_id, offset, &VMA_ZERO_CLUSTER)?;
+                cb(&self, dev_id, offset, &VMA_ZERO_CLUSTER)?;
             } else if mask == 0xffff {
                 let size = VMA_CLUSTER_SIZE;
                 if (start + size) > buffer.len() {
                     bail!("Detected short vma extent - too many blocks.");
                 }
-                (self.restore_callback)(&self, dev_id, offset, &buffer[start..start+size])?;
+                cb(&self, dev_id, offset, &buffer[start..start+size])?;
                 start+= size;
             } else {
                 let mut tmp_buffer = vec![0u8; VMA_CLUSTER_SIZE];
@@ -424,14 +395,16 @@ impl VmaReader {
                         start += size;
                     }
                 }
-                (self.restore_callback)(&self, dev_id, offset, &tmp_buffer)?;
+                cb(&self, dev_id, offset, &tmp_buffer)?;
             }
         }
 
         return Ok(())
     }
 
-    pub fn restore(&mut self) -> Result<(), Error> {
+    pub fn restore<F>(&mut self, cb: F) -> Result<(), Error>
+        where F: Fn(&VmaReader, usize, usize, &[u8]) -> Result<(), Error> {
+
         eprintln!("Starting restore");
 
         let mut buffer = vec![0u8; VMA_MAX_EXTENT_SIZE];
@@ -475,7 +448,7 @@ impl VmaReader {
 
                     eprintln!("EXTENT: CURSOR {} SIZE {} BUFFER {}", cursor, extent_buffer.len(), buffer_pos);
 
-                    self.restore_extent(head, extent_buffer)?;
+                    self.restore_extent(head, extent_buffer, &cb)?;
 
                     cursor += extent_buffer.len();
                 }

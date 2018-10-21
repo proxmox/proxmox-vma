@@ -8,6 +8,8 @@ use std::path::Path;
 
 use super::vmareader::*;
 
+pub type VmaReaderCCallback = extern fn(cbdata: *const c_void, dev_id: usize,  offset: usize, buffer: *const c_uchar, buffer_len: usize) -> c_int;
+
 #[no_mangle]
 pub extern "C" fn vma_destroy_error(ptr: * mut c_char) {
     unsafe { CString::from_raw(ptr); }
@@ -47,16 +49,7 @@ pub extern "C" fn vma_reader_create(ptr: *const c_char, error: * mut * const c_c
 }
 
 #[no_mangle]
-pub extern "C" fn vma_reader_set_callback(vma: *mut VmaReader, callback_data: *const c_void, callback: VmaReaderCCallback) {
-    assert!(!vma.is_null());
-
-    let vma = unsafe { &mut *vma };
-
-    vma.set_c_callback(callback_data, callback);
-}
-
-#[no_mangle]
-pub extern "C" fn vma_reader_restore(vma: *mut VmaReader) -> c_int {
+pub extern "C" fn vma_reader_restore(vma: *mut VmaReader, callback_data: *const c_void, callback: VmaReaderCCallback) -> c_int {
     if vma.is_null() {
         // fixme: error
         return -1 as c_int;
@@ -64,7 +57,13 @@ pub extern "C" fn vma_reader_restore(vma: *mut VmaReader) -> c_int {
 
     let vma = unsafe { &mut *vma };
 
-    if let Err(err) = vma.restore() {
+    if let Err(err) = vma.restore(|reader, dev_id, offset, buffer| {
+
+        if callback(callback_data, dev_id, offset, buffer.as_ptr(), buffer.len()) != 0 {
+            bail!("Got error from C restore callback - aborting.");
+        }
+        Ok(())
+    }) {
         // fixme: error
         return -1 as c_int;
     }

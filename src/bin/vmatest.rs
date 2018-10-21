@@ -23,7 +23,12 @@ fn run() -> Result<(), Error> {
     println!("UUID {:?}", vma.uuid);
 
     vma.print_content();
-    vma.restore()?;
+    vma.restore(|reader, dev_id, offset, buffer| {
+        eprintln!("Test callback: {} offset {} len {}", dev_id, offset, buffer.len());
+
+        println!("INSIDE Callback");
+        Ok(())
+    })?;
 
     Ok(())
 }
