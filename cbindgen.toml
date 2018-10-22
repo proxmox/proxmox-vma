@@ -1,1 +1,7 @@
 language = "C"
+include_guard = "proxmox_vma_h"
+
+[export]
+# A list of additional items not used by exported functions to include in
+# the generated bindings
+include = ["VmaHeader", "VmaDeviceInfoHeader", "VmaExtentHeader"]
