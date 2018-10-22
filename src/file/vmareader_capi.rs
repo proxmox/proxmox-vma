@@ -29,6 +29,14 @@ macro_rules! raise_error_null {
     }}
 }
 
+macro_rules! raise_error_int {
+    ($error:ident, $err:expr) => {{
+        let errmsg = CString::new($err.to_string()).unwrap(); // fixme
+        unsafe { *$error =  errmsg.into_raw(); }
+        return -1 as c_int;
+    }}
+}
+
 #[no_mangle]
 pub extern "C" fn vma_reader_create(ptr: *const c_char, error: * mut * mut c_char) -> *mut VmaReader {
     let cstr = unsafe { CStr::from_ptr(ptr) };
@@ -55,23 +63,35 @@ pub extern "C" fn vma_reader_create(ptr: *const c_char, error: * mut * mut c_cha
 }
 
 #[no_mangle]
-pub extern "C" fn vma_reader_restore(vma: *mut VmaReader, callback_data: *const c_void, callback: VmaReaderCCallback) -> c_int {
-    if vma.is_null() {
-        // fixme: error
-        return -1 as c_int;
+pub extern "C" fn vma_reader_verify(vma: *mut VmaReader, error: * mut * mut c_char) -> c_int {
+
+    assert!(!vma.is_null());
+
+    let vma = unsafe { &mut *vma };
+
+    if let Err(err) = vma.verify() {
+        raise_error_int!(error, err);
     }
+
+    return 0 as c_int;
+}
+
+#[no_mangle]
+pub extern "C" fn vma_reader_restore(
+    vma: *mut VmaReader, callback_data: *const c_void,
+    callback: VmaReaderCCallback, error: * mut * mut c_char) -> c_int {
+
+    assert!(!vma.is_null());
 
     let vma = unsafe { &mut *vma };
 
     if let Err(err) = vma.restore(|reader, dev_id, offset, buffer| {
-
-        if callback(callback_data, dev_id, offset, buffer.as_ptr(), buffer.len()) != 0 {
+         if callback(callback_data, dev_id, offset, buffer.as_ptr(), buffer.len()) != 0 {
             bail!("Got error from C restore callback - aborting.");
         }
         Ok(())
     }) {
-        // fixme: error
-        return -1 as c_int;
+        raise_error_int!(error, err);
     }
 
     return 0 as c_int;

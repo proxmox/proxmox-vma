@@ -492,6 +492,10 @@ impl VmaReader {
         Ok(())
     }
 
+    pub fn verify(&mut self) -> Result<(), Error> {
+        self.restore(|_reader, _dev_id, _offset, _buffer| {Ok(())})
+    }
+
     pub fn print_content(&mut self) {
 
         for (name, cdata) in self.config_data.iter() {
