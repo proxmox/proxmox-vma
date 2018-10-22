@@ -510,5 +510,14 @@ impl VmaReader {
 
         println!("CTIME: {}", Local.timestamp(self.ctime, 0).format("%c"));
     }
+
+    pub fn device_info(&mut self, dev_id: usize) -> Option<(u64, String)> {
+
+        if let Some(ref info) = self.device_info[dev_id] {
+            return Some((info.size as u64, info.devname.clone()));
+        }
+
+        None
+    }
 }
 
