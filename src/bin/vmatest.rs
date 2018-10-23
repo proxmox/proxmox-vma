@@ -1,4 +1,4 @@
-#[macro_use] extern crate failure;
+extern crate failure;
 use failure::Error;
 
 use std::process;
@@ -23,7 +23,7 @@ fn run() -> Result<(), Error> {
     println!("UUID {:?}", vma.uuid);
 
     vma.print_content();
-    vma.restore(|reader, dev_id, offset, buffer| {
+    vma.restore(|_reader, dev_id, offset, buffer| {
         eprintln!("Test callback: {} offset {} len {}", dev_id, offset, buffer.len());
         Ok(())
     })?;

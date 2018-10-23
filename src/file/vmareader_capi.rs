@@ -1,5 +1,3 @@
-use failure::Error;
-
 use std::os::raw::{c_char, c_uchar, c_int, c_void};
 use std::ptr;
 use std::ffi::{CStr, CString};
@@ -85,9 +83,10 @@ pub extern "C" fn vma_reader_restore(
 
     let vma = unsafe { &mut *vma };
 
-    if let Err(err) = vma.restore(|reader, dev_id, offset, buffer| {
-         if callback(callback_data, dev_id, offset, buffer.as_ptr(), buffer.len()) != 0 {
-            bail!("Got error from C restore callback - aborting.");
+    if let Err(err) = vma.restore(|_reader, dev_id, offset, buffer| {
+        let res = callback(callback_data, dev_id, offset, buffer.as_ptr(), buffer.len());
+        if res != 0 {
+            bail!("Got error {} from C restore callback - aborting.", res);
         }
         Ok(())
     }) {

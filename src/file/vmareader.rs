@@ -3,7 +3,6 @@ use failure::Error;
 use std::io;
 use std::io::prelude::*;
 use std::fs::File;
-use std::os::raw::{c_void, c_uchar, c_int};
 use std::ptr;
 
 use std::path::Path;
@@ -399,13 +398,9 @@ impl VmaReader {
 
         let mut buffer = vec![0u8; VMA_MAX_EXTENT_SIZE];
 
-        let mut read_count = 0;
-
         let mut buffer_pos = 0;
 
         loop {
-            read_count += 1;
-
             buffer_pos = self.fill_buffer(&mut buffer, VMA_EXTENT_HEADER_SIZE, buffer_pos)?;
 
             if buffer_pos < VMA_EXTENT_HEADER_SIZE {
