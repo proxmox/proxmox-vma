@@ -119,8 +119,6 @@ impl VmaReader {
     }
 
     fn read_header(&mut self) -> Result<(), Error> {
-        eprintln!("enter read_header");
-
         let header_size = ::std::mem::size_of::<VmaHeader>();
         if header_size != VMA_HEADER_MIN_SIZE {
             bail!("Detected unexpected header size {} - internal error", header_size);
@@ -181,8 +179,6 @@ impl VmaReader {
 
         let mut bstart = (head.blob_buffer_offset as usize) + 1 - VMA_HEADER_MIN_SIZE;
         let bend = (head.blob_buffer_offset as usize) + (head.blob_buffer_size as usize) - VMA_HEADER_MIN_SIZE;
-
-        eprintln!("BSTART {} BEND {}", bstart, bend);
 
         let mut blobs: HashMap<u32, &[u8]> = HashMap::new();
 
@@ -331,8 +327,6 @@ impl VmaReader {
     fn restore_extent<F>(&mut self, head: &VmaExtentHeader, buffer: &[u8], cb: F) -> Result<(), Error>
         where F: Fn(&VmaReader, usize, usize, &[u8]) -> Result<(), Error> {
 
-        eprintln!("restore extent start");
-
         let mut start = VMA_EXTENT_HEADER_SIZE;
 
         for i in 0..VMA_BLOCKS_PER_EXTENT {
@@ -366,8 +360,6 @@ impl VmaReader {
                 },
                 None => bail!("Detected unregistered dev_id '{}' inside vma extent header", dev_id),
             };
-
-            eprintln!("block_info: {:X} cluster_num  {} dev_id {} mask {:X}", block_info, cluster_num, dev_id, mask);
 
             /* try to write whole clusters to speedup restore */
             if mask == 0 {
@@ -405,8 +397,6 @@ impl VmaReader {
     pub fn restore<F>(&mut self, cb: F) -> Result<(), Error>
         where F: Fn(&VmaReader, usize, usize, &[u8]) -> Result<(), Error> {
 
-        eprintln!("Starting restore");
-
         let mut buffer = vec![0u8; VMA_MAX_EXTENT_SIZE];
 
         let mut read_count = 0;
@@ -418,7 +408,6 @@ impl VmaReader {
 
             buffer_pos = self.fill_buffer(&mut buffer, VMA_EXTENT_HEADER_SIZE, buffer_pos)?;
 
-            eprintln!("Buffer Length: {}", buffer_pos);
             if buffer_pos < VMA_EXTENT_HEADER_SIZE {
                 if buffer_pos != 0 {
                     bail!("Got unexpected end of file.");
@@ -446,8 +435,6 @@ impl VmaReader {
                 { // limit mut borrow scope
                     let (head, extent_buffer) = self.decode_extent_head(&mut buffer, cursor)?;
 
-                    eprintln!("EXTENT: CURSOR {} SIZE {} BUFFER {}", cursor, extent_buffer.len(), buffer_pos);
-
                     self.restore_extent(head, extent_buffer, &cb)?;
 
                     cursor += extent_buffer.len();
@@ -457,7 +444,6 @@ impl VmaReader {
                     let extent_size = VmaReader::next_extent_size(&buffer, cursor)?;
                     if cursor + extent_size < buffer_pos {
                         // current buffer contain at least another extent - continue
-                        eprintln!("TEST EXTENT: BLOCK {} SIZE {}", buffer_pos, extent_size );
                     } else {
                         break;
                     }
@@ -467,7 +453,6 @@ impl VmaReader {
             }
 
             if buffer_pos > cursor {
-                eprintln!("COPY {} bytes", buffer_pos - cursor);
                 let ptr = buffer.as_mut_ptr();
                 unsafe { ptr::copy(ptr.add(cursor), ptr, buffer_pos - cursor); }
                 buffer_pos = buffer_pos - cursor;
@@ -475,8 +460,6 @@ impl VmaReader {
                 buffer_pos = 0;
             }
         }
-
-        eprintln!("READ COUNT {}", read_count);
 
         for i in 1..255 {
             if let Some(ref info) = self.device_info[i] {
