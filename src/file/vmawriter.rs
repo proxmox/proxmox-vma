@@ -1,0 +1,318 @@
+use failure::Error;
+
+use std::io;
+use std::io::prelude::*;
+use std::fs::OpenOptions;
+use std::ptr;
+
+use std::path::Path;
+use std::collections::HashMap;
+use md5;
+use uuid::Uuid;
+
+use std::time::SystemTime;
+
+use super::vma_format_definition::*;
+
+struct VmaHeaderBlobBuffer {
+    buffer: Vec<u8>,
+}
+
+impl VmaHeaderBlobBuffer {
+
+    fn new() -> Self {
+        VmaHeaderBlobBuffer { buffer: Vec::with_capacity(512) }
+    }
+
+    fn allocate_header_blob(&mut self, data: &[u8], add_null: bool) -> usize {
+
+        if self.buffer.len() == 0 { self.buffer.push(0u8) } // start with 0 byte
+
+        let start = self.buffer.len();
+
+        self.buffer.push((data.len() & 0xff) as u8);
+        self.buffer.push(((data.len() & 0xff00) >> 8) as u8);
+        self.buffer.extend(data);
+
+        if (add_null) { self.buffer.push(0u8); }
+
+        start
+    }
+
+    fn as_bytes(&mut self) -> &[u8] { &self.buffer }
+}
+
+struct VmaDeviceInfo {
+    size: usize, // device size in bytes
+    devname: String,
+    clusters_written: usize,
+    finished: bool,
+}
+
+enum VmaWriterState {
+    Configure,
+    Write,
+    Done,
+}
+
+pub struct VmaWriter {
+    fh: Box<Write>,
+    device_info: Vec<Option<VmaDeviceInfo>>,
+    vmstate_stream: usize,
+    config_data: HashMap<String, Vec<u8>>,
+    uuid: [u8; 16],
+    ctime: i64,
+    state: VmaWriterState,
+    // Extent buffer
+    buffer: Vec<u8>,
+    buffer_pos: usize,
+    buffer_count: usize,
+}
+
+impl VmaWriter {
+
+    pub fn new_from_path(path: &Path) -> Result<VmaWriter, Error> {
+
+        let fh = OpenOptions::new().write(true).create_new(true).open(path)?;
+
+        VmaWriter::new(Box::new(fh))
+    }
+
+    pub fn new(fh: Box<Write>) -> Result<VmaWriter, Error> {
+
+        let mut device_info = Vec::new();
+        for _ in 0..256 { device_info.push(None) }
+
+        let ctime = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)?.as_secs() as i64;
+
+        let uuid = Uuid::new_v4();
+
+        let buffer = vec![0u8; VMA_MAX_EXTENT_SIZE];
+        let head = unsafe { &mut * (buffer.as_ptr() as *mut VmaExtentHeader) };
+        head.uuid = *uuid.as_bytes();
+        head.magic = VMA_EXTENT_MAGIC;
+
+        let res = VmaWriter {
+            fh, ctime, device_info, buffer,
+            config_data: HashMap::new(),
+            vmstate_stream: 0,
+            uuid: *uuid.as_bytes(),
+            state: VmaWriterState::Configure,
+            buffer_pos: 0,
+            buffer_count: 0,
+        };
+
+        Ok(res)
+    }
+
+    pub fn add_config(&mut self, name: String, data: Vec<u8>) {
+         self.config_data.insert(name, data);
+    }
+
+    pub fn close_stream(&mut self, dev_id: usize) -> Result<(), Error> {
+
+        match self.state {
+            VmaWriterState::Write => { /* OK */ }
+            _ => {  bail!("vma_writer_close_stream: detected wrong state"); }
+        }
+
+        match self.device_info.get_mut(dev_id) {
+            None => { bail!("vma_writer_close_stream: got invalid dev_id '{}'", dev_id); },
+            Some(None) => { bail!("vma_writer_close_stream: no such dev_id '{}'", dev_id); },
+            Some(Some(info)) => { info.finished = true; }
+        }
+        Ok(())
+    }
+
+    pub fn register_stream(&mut self, name: String, size: usize) -> Result<usize, Error> {
+
+        match self.state {
+            VmaWriterState::Configure => { /* OK */ },
+            _ => { bail!("vma_writer_register_stream: header already written"); }
+        }
+
+        /* we can have dev_ids form 1 to 254 (0 reserved)
+         * 255(-1) reseverd for safety
+         */
+
+        for i in 1..255 {
+            if let Some(_) = self.device_info[i] { continue; }
+            if name == "vmstate" { self.vmstate_stream = i; }
+            self.device_info[i] = Some(VmaDeviceInfo {
+                size,
+                devname: name,
+                clusters_written: 0,
+                finished: false,
+            });
+            return (Ok(i));
+
+        }
+
+        bail!("vma_writer_register_stream: no more free dev_id");
+    }
+
+    fn write_header(&mut self) ->  Result<(), Error> {
+
+        match self.state {
+            VmaWriterState::Configure => {
+                self.state = VmaWriterState::Write;
+            }
+            _ => {  bail!("vma_writer_write_header: detected wrong writer state - header already written"); }
+        }
+
+        eprintln!("VMA write_header");
+
+        let mut buffer = vec![0u8; VMA_HEADER_MIN_SIZE];
+        let head = unsafe { &mut * (buffer.as_ptr() as *mut VmaHeader) };
+
+        head.magic = VMA_MAGIC;
+        head.uuid = self.uuid;
+        head.version = u32::to_be(1u32);
+        head.ctime = i64::to_be(self.ctime);
+
+        let mut blobs = VmaHeaderBlobBuffer::new();
+
+        let mut i = 0;
+        for (name, cdata) in self.config_data.iter_mut() {
+            head.config_names[i] = u32::to_be(blobs.allocate_header_blob(name.as_bytes(), true) as u32);
+            head.config_data[i] = u32::to_be(blobs.allocate_header_blob(&cdata, false) as u32);
+            i += 1;
+        }
+
+        for i in 1..255 {
+            if let Some(ref info) = self.device_info[i] {
+                head.dev_info[i].devname_ptr =
+                    u32::to_be(blobs.allocate_header_blob(info.devname.as_bytes(), true) as u32);
+                head.dev_info[i].size = u64::to_be(info.size as u64);
+            }
+        }
+
+        head.blob_buffer_offset = u32::to_be(buffer.len() as u32);
+
+        let blob_buffer = blobs.as_bytes();
+
+        head.blob_buffer_size = u32::to_be(blob_buffer.len() as u32);
+
+        buffer.extend(blob_buffer);
+
+        // round header size to multiples of 4096
+        let buffer_len = buffer.len();
+        if buffer_len % 4096 != 0 {
+            buffer.resize(4096*((buffer_len + 4096 - 1)/4096), 0u8);
+        }
+
+        head.header_size = u32::to_be(buffer.len() as u32);
+
+        // finally compute md5sum
+        head.md5sum = md5::compute(&buffer).0;
+
+        self.fh.write_all(&buffer)?;
+
+        Ok(())
+    }
+
+    /* Note: qemu has a very fast implementation of  buffer_is_zero(), so
+     * we compute that inside qemu and pass results as parameter 'mask' */
+    pub fn write_data(&mut self, dev_id: usize, cluster_num: usize, buffer: &[u8], mask: u16) -> Result<(), Error> {
+
+        match self.state {
+            VmaWriterState::Configure => { self.write_header(); },
+            VmaWriterState::Write => { /* OK */ },
+            VmaWriterState::Done => {  bail!("vma_writer_write_data: detected wrong writer state 'Done'"); }
+        }
+
+        match self.device_info.get_mut(dev_id) {
+            None => { bail!("vma_writer_write_data: got invalid dev_id '{}'", dev_id); },
+            Some(None) => { bail!("vma_writer_write_data: no such dev_id '{}'", dev_id); },
+            Some(Some(info)) => {
+                if (dev_id == self.vmstate_stream) {
+                    if cluster_num != info.clusters_written {
+                        bail!("vma_writer_write_data: detected non sequential vmstate write");
+                    }
+
+                } else if ((cluster_num + 1)*VMA_CLUSTER_SIZE) > info.size {
+                    bail!("vma_writer_write_data: cluster number for dev_id {} too big ({})", dev_id, cluster_num);
+                }
+                if info.finished {
+                    bail!("vma_writer_write_data: dev_id '{}' stream already closed", dev_id);
+                }
+
+                info.clusters_written += 1;
+            }
+        }
+
+        eprintln!("VMA write_data  {} {}", dev_id, cluster_num);
+
+        if self.buffer_count == 0 {
+            let head = unsafe { &mut * (self.buffer.as_ptr() as *mut VmaExtentHeader) };
+            head.block_count = 0;
+            head.md5sum = [0u8; 16];
+            for info in head.blockinfo.iter_mut() { *info = 0u64 };
+            self.buffer_pos = VMA_EXTENT_HEADER_SIZE;
+        }
+
+        let mut zero_bytes = 0;
+
+        for i in 0..16 {
+            if ((1 << i) & mask) != 0 {
+                let src = buffer.as_ptr();
+                let dst = self.buffer.as_mut_ptr();
+                unsafe { ptr::copy(src.add(i*VMA_BLOCK_SIZE), dst.add(self.buffer_pos), VMA_BLOCK_SIZE); }
+                self.buffer_pos += VMA_BLOCK_SIZE;
+            } else {
+                zero_bytes += VMA_BLOCK_SIZE;
+            }
+        }
+
+        let head = unsafe { &mut * (self.buffer.as_ptr() as *mut VmaExtentHeader) };
+
+        head.blockinfo[self.buffer_count] = u64::to_be(
+            ((mask as u64) << (32+16)) |
+            ((dev_id as u64) << 32) |
+            (cluster_num as u64 & 0xffff_ffff));
+
+        self.buffer_count += 1;
+
+        if (self.buffer_count >= VMA_BLOCKS_PER_EXTENT) {
+            // full, compute checksum and write extent data
+
+            head.block_count = u16::to_be(((self.buffer_pos - VMA_EXTENT_HEADER_SIZE) / VMA_BLOCK_SIZE) as u16);
+            head.md5sum = md5::compute(&self.buffer[0..self.buffer_pos]).0;
+
+            self.fh.write_all(&self.buffer[0..self.buffer_pos])?;
+
+            // start again
+            self.buffer_count = 0;
+            self.buffer_pos = VMA_BLOCK_SIZE;
+        }
+
+        Ok(())
+    }
+
+    pub fn finalize(&mut self) -> Result<(), Error> {
+        match self.state {
+            VmaWriterState::Done => { return Ok(()); },
+            VmaWriterState::Write => { self.state = VmaWriterState::Done; },
+            VmaWriterState::Configure => {
+                bail!("vma_writer_finalize: detected wrong writer state ('Configure')");
+            }
+        }
+
+        for i in 1..255 {
+            if let Some(ref info) = self.device_info[i] {
+                if !info.finished {
+                    bail!("vma_writer_finalize: detected open stream '{}'", info.devname);
+                }
+                let written = info.clusters_written * VMA_CLUSTER_SIZE;
+                if written < info.size {
+                    bail!("vma_writer_finalize: detected incomplete stream '{}' ({} < {})",
+                          info.devname, written, info.size);
+                } else if written > info.size {
+                    bail!("vma_writer_finalize: detected oversized stream '{}' ({} > {})",
+                          info.devname, written, info.size);
+                }
+            }
+        }
+        Ok(())
+    }
+}

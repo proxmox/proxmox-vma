@@ -24,3 +24,4 @@ failure = { git = "https://github.com/rust-lang-nursery/failure.git", branch = "
 failure_derive = { git = "https://github.com/withoutboats/failure_derive.git", branch = "master" }
 chrono = "0.4.6" # Date and time library for Rust
 bitvec = "0.5.0" # repalace with std::collection::BitVec in future
+uuid = { version = "0.7", features = ["v4"] }
