@@ -11,26 +11,10 @@ use md5;
 use chrono::{Local, TimeZone};
 use bitvec::*;
 
-const VMA_HEADER_MIN_SIZE: usize = 4096*3; // sizeof(VmaHeader)
-const VMA_HEADER_MAX_SIZE: usize = 4096*1024; // fixme:??
-
-const VMA_MAGIC: [u8; 4] = *b"VMA\0";
-const VMA_EXTENT_MAGIC: [u8; 4] = *b"VMAE";
-
-const VMA_BLOCK_BITS: usize = 12;
-const VMA_BLOCK_SIZE: usize = (1<<VMA_BLOCK_BITS);
-const VMA_CLUSTER_BITS: usize = (VMA_BLOCK_BITS+4);
-const VMA_CLUSTER_SIZE: usize = (1<<VMA_CLUSTER_BITS);
-
-const VMA_EXTENT_HEADER_SIZE: usize = 512;
-const VMA_BLOCKS_PER_EXTENT: usize = 59;
-const VMA_MAX_EXTENT_SIZE: usize = (VMA_EXTENT_HEADER_SIZE+VMA_CLUSTER_SIZE*VMA_BLOCKS_PER_EXTENT);
-
-const VMA_MAX_CONFIGS: usize = 256;
+use super::vma_format_definition::*;
 
 static VMA_ZERO_CLUSTER: [u8; VMA_CLUSTER_SIZE] = [0u8; VMA_CLUSTER_SIZE];
 
-#[derive(Debug)]
 struct VmaDeviceInfo {
     size: usize, // device size in bytes
     devname: String,
@@ -47,47 +31,6 @@ pub struct VmaReader {
     pub uuid: [u8; 16],
 }
 
-#[derive(Debug)]
-#[repr(C)]
-struct VmaDeviceInfoHeader {
-    devname_ptr: u32, // offset into blob_buffer table
-    reserved0: u32,
-    size: u64, // device size in bytes
-    reserved1: u64,
-    reserved2: u64,
-}
-
-
-#[repr(C)]
-struct VmaHeader {
-    magic: [u8; 4],
-    version: u32,
-    uuid: [u8; 16],
-    ctime: i64,
-    md5sum: [u8; 16],
-
-    blob_buffer_offset: u32,
-    blob_buffer_size: u32,
-    header_size: u32,
-
-    reserved: [u8; 1984],
-
-    config_names: [u32; VMA_MAX_CONFIGS], /* offset into blob_buffer table */
-    config_data: [u32; VMA_MAX_CONFIGS],  /* offset into blob_buffer table */
-
-    reserved1: u32,
-    dev_info: [VmaDeviceInfoHeader; 256],
-}
-
-#[repr(C)]
-struct VmaExtentHeader {
-    magic: [u8; 4],
-    reserved1: u16,
-    block_count: u16,
-    uuid: [u8; 16],
-    md5sum: [u8;16],
-    blockinfo: [u64; VMA_BLOCKS_PER_EXTENT],
-}
 
 
 impl VmaReader {
