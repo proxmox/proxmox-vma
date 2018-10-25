@@ -313,7 +313,7 @@ impl VmaWriter {
             buffer.resize(4096*((buffer_len + 4096 - 1)/4096), 0u8);
         }
 
-        {
+        { // limit borrow
             let header_size = buffer.len();
 
             let head = VmaWriter::map_head(&mut buffer)?;
@@ -324,8 +324,8 @@ impl VmaWriter {
             head.header_size = u32::to_be(header_size as u32);
         }
 
-        // finally compute md5sum
-        {
+        
+        { // finally compute md5sum
             let md5sum = md5::compute(&buffer).0;
             let head = VmaWriter::map_head(&mut buffer)?;
             head.md5sum = md5sum;
