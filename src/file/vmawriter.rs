@@ -102,7 +102,7 @@ impl VmaWriter {
 
         let uuid = Uuid::new_v4();
 
-        let buffer = vec![0u8; VMA_MAX_EXTENT_SIZE];
+        let buffer = vec![0u8; VMA_MAX_EXTENT_SIZE*2];
 
         let res = VmaWriter {
             fh, ctime, device_info, buffer,
@@ -313,7 +313,7 @@ impl VmaWriter {
         self.buffer_count += 1;
 
         if self.buffer_count >= VMA_BLOCKS_PER_EXTENT {
-            // full, compute checksum and write extent data
+            // full, finalize extent (compute checksum, block_count)
             {
                 let extent = &mut self.buffer[self.buffer_extent_start..self.buffer_pos];
                 let block_count = (extent.len() - VMA_EXTENT_HEADER_SIZE) / VMA_BLOCK_SIZE;
@@ -323,11 +323,13 @@ impl VmaWriter {
                 head.md5sum = md5sum;
             }
 
-            self.fh.write_all(&self.buffer[0..self.buffer_pos])?;
-
-            // start again
-            self.buffer_count = 0;
-            self.buffer_pos = 0;
+            if self.buffer_pos > (VMA_MAX_EXTENT_SIZE/2) { // avoid writing small blocks
+                self.fh.write_all(&self.buffer[0..self.buffer_pos])?;
+                self.buffer_count = 0;
+                self.buffer_pos = 0;
+            } else {
+                self.buffer_count = 0;
+            }
         }
 
         Ok(())
