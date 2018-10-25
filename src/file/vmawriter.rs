@@ -241,6 +241,19 @@ impl VmaWriter {
         Ok(())
     }
 
+    fn finalize_extent_buffer(&mut self) -> Result<(), Error> {
+        let extent = &mut self.buffer[self.buffer_extent_start..self.buffer_pos];
+        let block_count = (extent.len() - VMA_EXTENT_HEADER_SIZE) / VMA_BLOCK_SIZE;
+        let md5sum = md5::compute(&extent).0;
+        let head = VmaWriter::map_extent_head(extent)?;
+        head.block_count = u16::to_be(block_count as u16);
+        head.md5sum = md5sum;
+
+        self.buffer_extent_start = self.buffer_pos;
+
+        Ok(())
+    }
+
     /* Note: qemu has a very fast implementation of  buffer_is_zero(), so
      * we compute that inside qemu and pass results as parameter 'mask' */
     pub fn write_data(&mut self, dev_id: usize, cluster_num: usize, buffer: &[u8], mask: u16) -> Result<(), Error> {
@@ -314,15 +327,7 @@ impl VmaWriter {
 
         if self.buffer_count >= VMA_BLOCKS_PER_EXTENT {
             // full, finalize extent (compute checksum, block_count)
-            {
-                let extent = &mut self.buffer[self.buffer_extent_start..self.buffer_pos];
-                let block_count = (extent.len() - VMA_EXTENT_HEADER_SIZE) / VMA_BLOCK_SIZE;
-                let md5sum = md5::compute(&extent).0;
-                let head = VmaWriter::map_extent_head(extent)?;
-                head.block_count = u16::to_be(block_count as u16);
-                head.md5sum = md5sum;
-            }
-
+            self.finalize_extent_buffer()?;
             if self.buffer_pos > (VMA_MAX_EXTENT_SIZE/2) { // avoid writing small blocks
                 self.fh.write_all(&self.buffer[0..self.buffer_pos])?;
                 self.buffer_count = 0;
@@ -343,6 +348,12 @@ impl VmaWriter {
                 bail!("vma_writer_finalize: detected wrong writer state ('Configure')");
             }
         }
+
+        // flush extent buffer
+        self.finalize_extent_buffer()?;
+        self.fh.write_all(&self.buffer[0..self.buffer_pos])?;
+        self.buffer_count = 0;
+        self.buffer_pos = 0;
 
         for i in 1..255 {
             if let Some(ref info) = self.device_info[i] {
