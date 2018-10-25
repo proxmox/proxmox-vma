@@ -241,6 +241,20 @@ impl VmaWriter {
         Ok(())
     }
 
+    fn init_extent_head(&mut self) -> Result<(), Error> {
+        self.buffer_extent_start = self.buffer_pos;
+        let head = VmaWriter::map_extent_head(&mut self.buffer[self.buffer_extent_start..])?;
+        head.magic = VMA_EXTENT_MAGIC;
+        head.uuid = self.uuid;
+        head.block_count = 0;
+        head.md5sum = [0u8; 16];
+
+        for info in head.blockinfo.iter_mut() { *info = 0u64 };
+        self.buffer_pos += VMA_EXTENT_HEADER_SIZE;
+
+        Ok(())
+    }
+
     fn finalize_extent_buffer(&mut self) -> Result<(), Error> {
         let extent = &mut self.buffer[self.buffer_extent_start..self.buffer_pos];
         let block_count = (extent.len() - VMA_EXTENT_HEADER_SIZE) / VMA_BLOCK_SIZE;
@@ -286,17 +300,7 @@ impl VmaWriter {
 
         eprintln!("VMA write_data  {} {}", dev_id, cluster_num);
 
-        if self.buffer_count == 0 {
-            self.buffer_extent_start = self.buffer_pos;
-            let head = VmaWriter::map_extent_head(&mut self.buffer[self.buffer_extent_start..])?;
-            head.magic = VMA_EXTENT_MAGIC;
-            head.uuid = self.uuid;
-            head.block_count = 0;
-            head.md5sum = [0u8; 16];
-
-            for info in head.blockinfo.iter_mut() { *info = 0u64 };
-            self.buffer_pos += VMA_EXTENT_HEADER_SIZE;
-        }
+        if self.buffer_count == 0 { self.init_extent_head()?; }
 
         let mut zero_bytes = 0;
 
@@ -311,7 +315,9 @@ impl VmaWriter {
             }
         }
 
-        if let Some(ref mut info) = self.device_info[dev_id] { info.zero_bytes += zero_bytes; }
+        if let Some(ref mut info) = self.device_info[dev_id] {
+            info.zero_bytes += zero_bytes;
+        }
 
 
         {
