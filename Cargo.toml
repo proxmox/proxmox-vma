@@ -1,5 +1,5 @@
 [package]
-name = "Proxmox Backup"
+name = "proxmox-backup"
 version = "0.1.0"
 authors = ["Dietmar Maurer <dietmar@proxmox.com>"]
 build = "build.rs" # generate C bindings.h
