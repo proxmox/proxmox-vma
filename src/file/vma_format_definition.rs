@@ -1,3 +1,5 @@
+use failure::Error;
+
 pub const VMA_HEADER_MIN_SIZE: usize = 4096*3; // sizeof(VmaHeader)
 pub const VMA_HEADER_MAX_SIZE: usize = 4096*1024; // fixme:??
 
@@ -14,6 +16,21 @@ pub const VMA_BLOCKS_PER_EXTENT: usize = 59;
 pub const VMA_MAX_EXTENT_SIZE: usize = (VMA_EXTENT_HEADER_SIZE+VMA_CLUSTER_SIZE*VMA_BLOCKS_PER_EXTENT);
 
 pub const VMA_MAX_CONFIGS: usize = 256;
+
+pub (crate) fn map_vma_header(buffer: &mut [u8]) -> Result<&mut VmaHeader, Error> {
+    if buffer.len() < ::std::mem::size_of::<VmaHeader>() {
+        bail!("unable to map VmaHeader - buffer too small");
+    }
+    return Ok(unsafe { &mut * (buffer.as_ptr() as *mut VmaHeader) });
+}
+
+pub (crate) fn map_vma_extent_header(buffer: &mut [u8]) -> Result<&mut VmaExtentHeader, Error> {
+    if buffer.len() < ::std::mem::size_of::<VmaExtentHeader>() {
+        bail!("unable to map VmaExtentHeader - buffer too small");
+    }
+    return Ok(unsafe { &mut * (buffer.as_ptr() as *mut VmaExtentHeader) });
+}
+
 
 #[repr(C)]
 pub struct VmaDeviceInfoHeader {

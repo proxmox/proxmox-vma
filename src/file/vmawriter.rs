@@ -51,13 +51,6 @@ struct VmaExtentBuffer {
 
 impl VmaExtentBuffer {
 
-    fn map_head(buffer: &mut [u8]) -> Result<&mut VmaExtentHeader, Error> {
-        if buffer.len() < ::std::mem::size_of::<VmaExtentHeader>() {
-            bail!("unable to map VmaExtentHeader - buffer too small");
-        }
-        return Ok(unsafe { &mut * (buffer.as_ptr() as *mut VmaExtentHeader) });
-    }
-
     fn new(uuid: [u8; 16]) -> Self {
         VmaExtentBuffer {
             buffer: vec![0u8; VMA_MAX_EXTENT_SIZE*2],
@@ -76,7 +69,7 @@ impl VmaExtentBuffer {
 
         self.extent_start = self.pos;
 
-        let head = VmaExtentBuffer::map_head(&mut self.buffer[self.extent_start..])?;
+        let head = map_vma_extent_header(&mut self.buffer[self.extent_start..])?;
         head.magic = VMA_EXTENT_MAGIC;
         head.uuid = self.uuid;
         head.block_count = 0;
@@ -92,7 +85,7 @@ impl VmaExtentBuffer {
         let extent = &mut self.buffer[self.extent_start..self.pos];
         let block_count = (extent.len() - VMA_EXTENT_HEADER_SIZE) / VMA_BLOCK_SIZE;
         let md5sum = md5::compute(&extent).0;
-        let head = VmaExtentBuffer::map_head(extent)?;
+        let head = map_vma_extent_header(extent)?;
         head.block_count = u16::to_be(block_count as u16);
         head.md5sum = md5sum;
 
@@ -128,7 +121,7 @@ impl VmaExtentBuffer {
             }
         }
 
-        let head = VmaExtentBuffer::map_head(&mut self.buffer[self.extent_start..])?;
+        let head = map_vma_extent_header(&mut self.buffer[self.extent_start..])?;
 
         head.blockinfo[self.cluster_count] = u64::to_be(
             ((mask as u64) << (32+16)) |
@@ -178,13 +171,6 @@ pub struct VmaWriter {
 }
 
 impl VmaWriter {
-
-    fn map_head(buffer: &mut [u8]) -> Result<&mut VmaHeader, Error> {
-        if buffer.len() < ::std::mem::size_of::<VmaHeader>() {
-            bail!("unable to map VmaHeader - buffer too small");
-        }
-        return Ok(unsafe { &mut * (buffer.as_ptr() as *mut VmaHeader) });
-    }
 
     pub fn new_from_path(path: &Path) -> Result<VmaWriter, Error> {
 
@@ -275,7 +261,7 @@ impl VmaWriter {
         let mut blobs = VmaHeaderBlobBuffer::new();
 
         {
-            let head = VmaWriter::map_head(&mut buffer)?;
+            let head = map_vma_header(&mut buffer)?;
 
             head.magic = VMA_MAGIC;
             head.uuid = self.extent_buffer.uuid;
@@ -316,7 +302,7 @@ impl VmaWriter {
         { // limit borrow
             let header_size = buffer.len();
 
-            let head = VmaWriter::map_head(&mut buffer)?;
+            let head = map_vma_header(&mut buffer)?;
 
             head.blob_buffer_offset = u32::to_be(blob_buffer_offset as u32);
             head.blob_buffer_size = u32::to_be(blob_buffer_size as u32);
@@ -327,7 +313,8 @@ impl VmaWriter {
         
         { // finally compute md5sum
             let md5sum = md5::compute(&buffer).0;
-            let head = VmaWriter::map_head(&mut buffer)?;
+            let head = map_vma_header(&mut buffer)?;
+
             head.md5sum = md5sum;
         }
 
