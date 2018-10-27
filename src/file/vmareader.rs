@@ -70,19 +70,21 @@ impl VmaReader {
         self.fh.read_exact(&mut buffer).
             or_else(|err| Err(format_err!("Can't read vma header - {}", err)))?;
 
-        let head = unsafe { &mut * (buffer.as_ptr() as *mut VmaHeader) };
-
         let mut md5ctx = md5::Context::new();
+        let stored_md5sum;
 
-        let stored_md5sum = head.md5sum;
-        head.md5sum = [0u8; 16];
+        {
+            let head = map_vma_header(&mut buffer)?;
+            if head.magic != VMA_MAGIC {
+                bail!("Not a vma file - wrong magic number.");
+            }
+            stored_md5sum = head.md5sum;
+            head.md5sum = [0u8; 16];
+        }
 
         md5ctx.consume(&buffer);
 
-        if head.magic != VMA_MAGIC {
-            bail!("Not a vma file - wrong magic number.");
-        }
-
+        let head = map_vma_header(&mut buffer)?;
         self.uuid = head.uuid;
 
         self.version = u32::from_be(head.version);
@@ -182,13 +184,13 @@ impl VmaReader {
         return Ok(());
     }
 
-    fn next_extent_size(buffer: &[u8], offset: usize) -> Result<usize, Error> {
+    fn next_extent_size(buffer: &mut [u8], offset: usize) -> Result<usize, Error> {
 
         if buffer.len() < (offset + ::std::mem::size_of::<VmaExtentHeader>()) {
             bail!("Unable to read vma extent header - buffer too small (internal error).");
         }
 
-        let head = unsafe { &mut * (buffer.as_ptr().add(offset) as *mut VmaExtentHeader) };
+        let head = map_vma_extent_header(&mut buffer[offset..])?;
 
         if head.magic != VMA_EXTENT_MAGIC {
             bail!("Wrong vma extent header magic.");
@@ -355,7 +357,7 @@ impl VmaReader {
 
             // make sure we have at least the first extent
             {
-                let extent_size = VmaReader::next_extent_size(&buffer, 0)?;
+                let extent_size = VmaReader::next_extent_size(&mut buffer, 0)?;
 
                 if buffer_pos < extent_size {  // read more bytes - FIXME - is this correct?
                     buffer_pos = self.fill_buffer(&mut buffer, extent_size, buffer_pos)?;
@@ -379,7 +381,7 @@ impl VmaReader {
                 }
 
                 if buffer_pos > (cursor + VMA_EXTENT_HEADER_SIZE) {
-                    let extent_size = VmaReader::next_extent_size(&buffer, cursor)?;
+                    let extent_size = VmaReader::next_extent_size(&mut buffer, cursor)?;
                     if cursor + extent_size < buffer_pos {
                         // current buffer contain at least another extent - continue
                     } else {
@@ -445,4 +447,3 @@ impl VmaReader {
         None
     }
 }
-
