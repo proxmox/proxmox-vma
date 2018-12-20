@@ -23,7 +23,10 @@ impl VmaHeaderBlobBuffer {
 
     fn allocate_header_blob(&mut self, data: &[u8], add_null: bool) -> usize {
 
-        if self.buffer.len() == 0 { self.buffer.push(0u8) } // start with 0 byte
+        if self.buffer.len() == 0 {
+        // start with 0 byte
+            self.buffer.push(0u8)
+        }
 
         let start = self.buffer.len();
 
@@ -73,7 +76,10 @@ impl VmaExtentBuffer {
         head.block_count = 0;
         head.md5sum = [0u8; 16];
 
-        for info in head.blockinfo.iter_mut() { *info = 0u64 };
+        for info in head.blockinfo.iter_mut() {
+            *info = 0u64
+        };
+
         self.pos += VMA_EXTENT_HEADER_SIZE;
 
         Ok(())
