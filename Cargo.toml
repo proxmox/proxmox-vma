@@ -1,11 +1,11 @@
 [package]
-name = "proxmox-backup"
+name = "proxmox-vma"
 version = "0.1.0"
 authors = ["Dietmar Maurer <dietmar@proxmox.com>"]
 build = "build.rs" # generate C bindings.h
 
 [lib]
-name = "proxmox_backup"
+name = "proxmox_vma"
 path = "src/lib.rs"
 version = "0.1.0"
 authors = ["Dietmar Maurer <dietmar@proxmox.com>"]
