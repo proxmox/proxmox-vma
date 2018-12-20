@@ -11,7 +11,7 @@ use md5;
 use chrono::{Local, TimeZone};
 use bitvec::*;
 
-use super::vma_format_definition::*;
+use format::*;
 
 static VMA_ZERO_CLUSTER: [u8; VMA_CLUSTER_SIZE] = [0u8; VMA_CLUSTER_SIZE];
 

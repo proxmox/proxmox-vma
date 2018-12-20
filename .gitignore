@@ -1,3 +1,4 @@
+/bindings.h
 /target
 **/*.rs.bk
 Cargo.lock

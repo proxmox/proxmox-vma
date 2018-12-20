@@ -17,21 +17,6 @@ pub const VMA_MAX_EXTENT_SIZE: usize = (VMA_EXTENT_HEADER_SIZE+VMA_CLUSTER_SIZE*
 
 pub const VMA_MAX_CONFIGS: usize = 256;
 
-pub (crate) fn map_vma_header(buffer: &mut [u8]) -> Result<&mut VmaHeader, Error> {
-    if buffer.len() < ::std::mem::size_of::<VmaHeader>() {
-        bail!("unable to map VmaHeader - buffer too small");
-    }
-    return Ok(unsafe { &mut * (buffer.as_ptr() as *mut VmaHeader) });
-}
-
-pub (crate) fn map_vma_extent_header(buffer: &mut [u8]) -> Result<&mut VmaExtentHeader, Error> {
-    if buffer.len() < ::std::mem::size_of::<VmaExtentHeader>() {
-        bail!("unable to map VmaExtentHeader - buffer too small");
-    }
-    return Ok(unsafe { &mut * (buffer.as_ptr() as *mut VmaExtentHeader) });
-}
-
-
 #[repr(C)]
 pub struct VmaDeviceInfoHeader {
     pub devname_ptr: u32, // offset into blob_buffer table
@@ -70,4 +55,20 @@ pub struct VmaExtentHeader {
     pub uuid: [u8; 16],
     pub md5sum: [u8;16],
     pub blockinfo: [u64; VMA_BLOCKS_PER_EXTENT],
+}
+
+// Crate-private helper functions:
+
+pub (crate) fn map_vma_header(buffer: &mut [u8]) -> Result<&mut VmaHeader, Error> {
+    if buffer.len() < ::std::mem::size_of::<VmaHeader>() {
+        bail!("unable to map VmaHeader - buffer too small");
+    }
+    return Ok(unsafe { &mut * (buffer.as_ptr() as *mut VmaHeader) });
+}
+
+pub (crate) fn map_vma_extent_header(buffer: &mut [u8]) -> Result<&mut VmaExtentHeader, Error> {
+    if buffer.len() < ::std::mem::size_of::<VmaExtentHeader>() {
+        bail!("unable to map VmaExtentHeader - buffer too small");
+    }
+    return Ok(unsafe { &mut * (buffer.as_ptr() as *mut VmaExtentHeader) });
 }

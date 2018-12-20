@@ -6,5 +6,12 @@ extern crate uuid;
 // see: https://boats.gitlab.io/failure/
 #[macro_use] extern crate failure;
 
-pub mod file;
+pub mod format;
 
+mod vmareader;
+pub use self::vmareader::*;
+
+mod vmawriter;
+pub use self::vmawriter::*;
+
+pub mod capi;

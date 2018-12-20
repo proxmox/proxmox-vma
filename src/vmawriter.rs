@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use std::time::SystemTime;
 
-use super::vma_format_definition::*;
+use format::*;
 
 struct VmaHeaderBlobBuffer {
     buffer: Vec<u8>,

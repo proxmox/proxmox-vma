@@ -7,7 +7,7 @@ use std::path::Path;
 //extern crate proxmox_common;
 extern crate proxmox_vma;
 
-use proxmox_vma::file::{VmaReader, VmaWriter};
+use proxmox_vma::{VmaReader, VmaWriter};
 
 fn run2() -> Result<(), Error> {
 

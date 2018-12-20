@@ -4,7 +4,7 @@ use std::ffi::{CStr, CString};
 
 use std::path::Path;
 
-use super::vmareader::*;
+use vmareader::*;
 
 pub type VmaReaderCCallback = extern fn(cbdata: *const c_void, dev_id: usize,  offset: usize, buffer: *const c_uchar, buffer_len: usize) -> c_int;
 
