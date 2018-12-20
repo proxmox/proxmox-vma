@@ -24,7 +24,7 @@ impl VmaHeaderBlobBuffer {
     fn allocate_header_blob(&mut self, data: &[u8], add_null: bool) -> usize {
 
         if self.buffer.len() == 0 {
-        // start with 0 byte
+            // start with 0 byte
             self.buffer.push(0u8)
         }
 
