@@ -1,12 +1,10 @@
 extern crate failure;
+
 use failure::Error;
-
-use std::process;
 use std::path::Path;
+use std::process;
 
-//extern crate proxmox_common;
 extern crate proxmox_vma;
-
 use proxmox_vma::{VmaReader, VmaWriter};
 
 fn run2() -> Result<(), Error> {

@@ -1,15 +1,14 @@
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::prelude::Read;
+use std::io;
+use std::path::Path;
+use std::ptr;
 use failure::Error;
 
-use std::io;
-use std::io::prelude::*;
-use std::fs::File;
-use std::ptr;
-
-use std::path::Path;
-use std::collections::HashMap;
-use md5;
-use chrono::{Local, TimeZone};
 use bitvec::*;
+use chrono::{Local, TimeZone};
+use md5;
 
 use format::*;
 
@@ -30,8 +29,6 @@ pub struct VmaReader {
     pub ctime: i64,
     pub uuid: [u8; 16],
 }
-
-
 
 impl VmaReader {
     pub fn new_from_path(path: &Path) -> Result<VmaReader, Error> {

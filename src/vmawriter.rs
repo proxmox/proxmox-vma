@@ -1,15 +1,13 @@
+use std::collections::HashMap;
+use std::fs::OpenOptions;
+use std::io::prelude::Write;
+use std::path::Path;
+use std::ptr;
+use std::time::SystemTime;
 use failure::Error;
 
-use std::io::prelude::*;
-use std::fs::OpenOptions;
-use std::ptr;
-
-use std::path::Path;
-use std::collections::HashMap;
 use md5;
 use uuid::Uuid;
-
-use std::time::SystemTime;
 
 use format::*;
 
